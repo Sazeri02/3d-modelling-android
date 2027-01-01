@@ -208,6 +208,92 @@ static void nestedKeepWorld() {
     }
 }
 
+static void stackTransforms() {
+    int cases = 0;
+    float peak = 0;
+    for (int type = 0; type < 9; ++type) {
+        for (float scale : {-2.f, 2.f}) {
+            for (int mode = -1; mode <= 3; ++mode) {
+                Scene s;
+                REQUIRE(s.setObjectTransform(1, {1,2,3}, {15,30,10}, {scale,1,1}));
+                auto cutter = s.addPrimitive(PrimitiveType::Cube, "Operand", {1.25f,2,3});
+                auto child = s.addPrimitive(PrimitiveType::Cube, "Child", {1,2,3});
+                REQUIRE(s.setParent(child, 1, false));
+                auto leaf = s.addPrimitive(PrimitiveType::Cube, "Leaf", {.25f,.4f,.6f});
+                REQUIRE(s.setParent(leaf, child, false));
+                s.activeObjectId = 1;
+                auto step = s.addModifier(1, ModifierType(type));
+                if (type == int(ModifierType::Boolean)) s.findModifier(1,step)->booleanTargetObjectId = cutter;
+                const auto original = io::serializeScene(s);
+                const auto before = s;
+                std::optional<OriginMode> origin;
+                if (mode >= 0) origin = OriginMode(mode);
+                History h;
+                h.push(s, "Original");
+                REQUIRE(h.bakeAndTransform(s, origin));
+                REQUIRE(h.count() == 2 && h.canUndo());
+                REQUIRE(s.activeObject()->modifiers.empty());
+                if (!origin) {
+                    REQUIRE(s.activeObject()->rotationDeg.length() == 0);
+                    REQUIRE((s.activeObject()->scale - Vec3{1,1,1}).length() == 0);
+                }
+                if (mode == 2) REQUIRE(s.worldMatrix(1).transformPoint({}).length() < 1e-5f);
+                for (auto id : {1u,child,leaf}) {
+                    const auto& a = before.ensureEvaluated(id);
+                    const auto& b = s.ensureEvaluated(id);
+                    REQUIRE(!a.evaluationFailed && !a.faces.empty());
+                    REQUIRE(a.vertices.size() == b.vertices.size() && a.faces.size() == b.faces.size());
+                    const auto m = before.worldMatrix(id), n = s.worldMatrix(id);
+                    for (size_t i=0; i<a.vertices.size(); ++i) {
+                        const auto d = (m.transformPoint(a.vertices[i].pos) - n.transformPoint(b.vertices[i].pos)).length();
+                        REQUIRE(d <= 1e-5f);
+                        peak = std::max(peak, d);
+                    }
+                    for (size_t i=0; i<a.faces.size(); ++i) {
+                        auto loop = a.faces[i].verts;
+                        if (id == 1 && !origin && scale < 0) std::reverse(loop.begin(),loop.end());
+                        REQUIRE(loop == b.faces[i].verts && a.faces[i].materialIndex == b.faces[i].materialIndex);
+                    }
+                }
+                auto result = io::serializeScene(s);
+                History restored;
+                REQUIRE(restored.decode(h.encode()));
+                REQUIRE(restored.undo(s) && io::serializeScene(s) == original);
+                REQUIRE(restored.redo(s) && io::serializeScene(s) == result);
+                ++cases;
+            }
+        }
+    }
+    std::cout << "Combined stack transforms " << cases << " max world drift mm " << peak*1000 << '\n';
+
+    for (int reason = 0; reason < 9; ++reason) {
+        Scene s;
+        auto child = s.addPrimitive(PrimitiveType::Cube, "Child");
+        REQUIRE(s.setParent(child,1,false));
+        s.activeObjectId = 1;
+        auto first = s.addModifier(1, ModifierType::Array);
+        s.addModifier(1, reason == 1 ? ModifierType::Boolean : ModifierType::Subdivision);
+        if (reason == 0) s.findModifier(1, first)->enabled = false;
+        if (reason == 1) s.activeObject()->modifiers.back().booleanTargetObjectId = 0;
+        if (reason == 2) s.findObject(child)->locked = true;
+        if (reason == 3) s.findObject(1)->locked = true;
+        if (reason == 4) s.evaluationBudgetBytes = 1;
+        if (reason == 5) {
+            REQUIRE(s.setObjectTransform(1, {}, {}, {2,1,1}));
+            REQUIRE(s.setObjectTransform(child, {}, {0,45,0}, {1,1,1}));
+        }
+        if (reason == 6) REQUIRE(s.beginSession(ModalOpType::Move, AxisLock::Free));
+        if (reason == 7) REQUIRE(s.setObjectTransform(1, {1,2,3}, {10,20,30}, {2,1,1}));
+        if (reason == 8) REQUIRE(s.setObjectTransform(1, {1e9f,0,0}, {}, {1,1,1}));
+        History h(reason == 7 ? 1 : 128);
+        h.push(s,"Before");
+        const auto original = io::serializeScene(s), history = h.encode();
+        const std::optional<OriginMode> origin = reason == 8 ? std::optional(OriginMode::WorldOrigin) : std::nullopt;
+        REQUIRE(!h.bakeAndTransform(s, origin));
+        REQUIRE(io::serializeScene(s) == original && h.encode() == history);
+    }
+}
+
 static void circularCutters() {
     Scene s;
     for (int i=2; i<=5; ++i)
@@ -548,6 +634,7 @@ int main() {
     durableProjects();
     transformAndCancel();
     nestedKeepWorld();
+    stackTransforms();
     dependencies();
     circularCutters();
     exchange();

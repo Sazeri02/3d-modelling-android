@@ -88,6 +88,7 @@ object NativeEngine {
     external fun nativeSeparateSelection(): Int
     external fun nativeSetOrigin(mode: Int): Boolean
     external fun nativeApplyTransforms(): Boolean
+    external fun nativeBakeAndTransform(objectId: Int, revision: Long, lastModifierId: Int, originMode: Int): Boolean
     external fun nativeRepairMesh(): Int
 
     // Direct & Pro Modeling Ops

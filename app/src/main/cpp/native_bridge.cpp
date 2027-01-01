@@ -931,6 +931,24 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeApplyTransforms(JNIEnv*, jobje
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeBakeAndTransform(
+    JNIEnv*, jobject, jint objectId, jlong revision, jint lastModifierId, jint originMode
+) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto* obj = g_scene.activeObject();
+    // Object selection can change without advancing the document revision.
+    if (!obj || obj->id != static_cast<uint32_t>(objectId) || revision != static_cast<jlong>(g_revision) ||
+        obj->modifiers.empty() || obj->modifiers.back().id != static_cast<uint32_t>(lastModifierId) ||
+        originMode < -1 || originMode > static_cast<int>(OriginMode::WorldOrigin)) return JNI_FALSE;
+    std::optional<OriginMode> origin;
+    if (originMode >= 0) origin = static_cast<OriginMode>(originMode);
+    if (!g_history.bakeAndTransform(g_scene, origin)) return JNI_FALSE;
+    // History already contains a single entry for the combined operation.
+    g_checkpointRevision = ++g_revision;
+    return JNI_TRUE;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRepairMesh(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);

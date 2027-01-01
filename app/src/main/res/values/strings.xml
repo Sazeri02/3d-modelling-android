@@ -207,6 +207,14 @@
     <string name="hide_grid">Hide ground grid</string>
     <string name="show_backfaces">Highlight backfaces</string>
     <string name="hide_backfaces">Hide backface tint</string>
+    <string name="bake_freeze">Apply stack and freeze rotation and scale?</string>
+    <string name="bake_center">Apply stack and center the origin?</string>
+    <string name="bake_bottom">Apply stack and move the origin to the bottom?</string>
+    <string name="bake_world">Apply stack and move the origin to world zero?</string>
+    <string name="bake_all">The editor will apply these modifiers to %1$s in order and remove them from the stack. Undo restores the stack and transform together.</string>
+    <string name="bake_transform_error">Nothing changed. Check locks, child transforms, precision and undo space.</string>
+    <string name="history_bake_freeze">Apply stack and freeze</string>
+    <string name="history_bake_origin">Apply stack and move origin</string>
     <string name="bake_title">Apply these modifiers?</string>
     <string name="bake_explain">These steps will be applied in order and removed from the stack. Later modifiers will stay editable.</string>
     <string name="bake_blocked">Resolve the marked steps before applying. No steps will be skipped.</string>
@@ -429,7 +437,7 @@
     <string name="transform_readout">Position (%1$.3f, %2$.3f, %3$.3f) · Rotation (%4$.1f°, %5$.1f°, %6$.1f°) · Scale (%7$.3f, %8$.3f, %9$.3f)</string>
     <string name="edit_values">Edit values</string>
     <string name="reset_trs">Reset TRS</string>
-    <string name="freeze_trs">Freeze TRS</string>
+    <string name="freeze_trs">Freeze rotation and scale</string>
     <string name="origin_center">Origin Center</string>
     <string name="origin_bottom">Origin Bottom</string>
     <string name="origin_world">Origin World</string>

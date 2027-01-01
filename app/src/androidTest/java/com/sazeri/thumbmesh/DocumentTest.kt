@@ -22,6 +22,54 @@ class DocumentTest {
 
     @org.junit.After fun cleanup() { root.deleteRecursively() }
 
+    @Test fun confirmedStackTransformsAreOneUndoStepAndRejectStalePlans() {
+        val file = requireNotNull(repo.createProject("Stack transform", 0))
+        val other = N.nativeAddPrimitive(0)
+        N.nativeSelectObject(1)
+        assertTrue(N.nativeSetObjectTransform(1, 1f, 2f, 3f, 0f, 0f, 0f, 2f, 1f, 1f))
+        val array = N.nativeAddModifier(ModifierType.Array.code)
+        val first = requireNotNull(N.getSummary().bakePlan(array))
+        fun apply(plan: BakePlan, mode: Int) =
+            N.nativeBakeAndTransform(plan.objectId, plan.revision, plan.lastId, mode)
+        assertTrue(N.nativeToggleModifier(array, false))
+        assertFalse(apply(requireNotNull(N.getSummary().bakePlan(array)), -1))
+        assertTrue(N.nativeToggleModifier(array, true))
+        val plan = requireNotNull(N.getSummary().bakePlan(array))
+        assertFalse(apply(first, -1))
+        assertFalse(apply(plan.copy(objectId = other), -1))
+        assertFalse(apply(plan, 99))
+        assertEquals(plan.revision, N.nativeDocumentRevision())
+        val width = N.getSummary().diagnostics.sizeX
+        assertEquals(7.6f, width, .00001f)
+        assertTrue(apply(plan, -1))
+        val frozen = N.getSummary()
+        assertEquals(plan.revision + 1, frozen.revision)
+        assertEquals("Bake and Freeze", frozen.undoLabel)
+        assertTrue(frozen.activeModifiers.isEmpty())
+        assertEquals(1f, requireNotNull(frozen.activeObject).scaleX, 0f)
+        assertEquals(width, frozen.diagnostics.sizeX, .00001f)
+        assertFalse(apply(plan, -1))
+        assertTrue(repo.saveCurrent(file))
+        assertTrue(repo.loadProject(file))
+        assertTrue(N.nativeUndo())
+        assertEquals(2f, requireNotNull(N.getSummary().activeObject).scaleX, 0f)
+        assertEquals(array, N.getSummary().activeModifiers.single().id)
+        assertTrue(N.nativeRedo())
+        assertTrue(N.getSummary().activeModifiers.isEmpty())
+        assertTrue(N.nativeUndo())
+        val last = N.nativeAddModifier(ModifierType.Subdivision.code)
+        val both = requireNotNull(N.getSummary().bakePlan(last))
+        assertFalse(apply(requireNotNull(N.getSummary().bakePlan(array)), 1))
+        assertTrue(apply(both, 1))
+        val bottom = N.getSummary()
+        assertTrue(bottom.activeModifiers.isEmpty())
+        assertEquals("Bake and Set Origin", bottom.undoLabel)
+        assertTrue(requireNotNull(bottom.activeObject).posY < 2f)
+        assertTrue(N.nativeUndo())
+        assertEquals(listOf(array, last), N.getSummary().activeModifiers.map { it.id })
+        assertEquals(2f, requireNotNull(N.getSummary().activeObject).posY, 0f)
+    }
+
     @Test fun sharedBudgetSurvivesReopenAndRecoversWithoutLosingTheStack() {
         try {
             N.nativeSetMemoryBudget(32)

@@ -9,6 +9,8 @@ import androidx.compose.ui.semantics.semantics
 import com.sazeri.thumbmesh.R
 import com.sazeri.thumbmesh.core.modelValue
 import com.sazeri.thumbmesh.core.bakePlan
+import com.sazeri.thumbmesh.ui.components.BakeDialog
+import com.sazeri.thumbmesh.ui.components.StackTransform
 import com.sazeri.thumbmesh.core.Quantity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -720,7 +722,7 @@ fun EditorScreen(
                     mutableStateOf(false)
                 }
                 if (confirming) summary.bakePlan(editingModifier.id)?.let { plan ->
-                    com.sazeri.thumbmesh.ui.components.BakeDialog(plan, dismiss = { confirming = false }) {
+                    BakeDialog(plan, dismiss = { confirming = false }) {
                         confirming = false
                         checked(context.getString(R.string.modifier_applied), context.getString(R.string.modifier_apply_error)) {
                             plan.allowed && NativeEngine.getSummary().bakePlan(plan.lastId) == plan &&
@@ -765,6 +767,38 @@ fun EditorScreen(
             }
 
             if (showOutliner) {
+                var pending by remember(summary.activeObjectId, summary.revision) {
+                    mutableStateOf<StackTransform?>(null)
+                }
+                val active = summary.activeObject
+                val fullStack = summary.activeModifiers.lastOrNull()?.let { summary.bakePlan(it.id) }
+                fun requestTransform(action: StackTransform) {
+                    val freeze = action == StackTransform.Freeze
+                    when {
+                        active == null || active.locked -> toast(context.getString(R.string.bake_transform_error))
+                        active.modifierCount > 0 || fullStack != null -> {
+                            if (fullStack != null && fullStack.steps.size == active.modifierCount) pending = action
+                            else toast(context.getString(R.string.bake_transform_error))
+                        }
+                        freeze -> checked(context.getString(R.string.frozen), context.getString(R.string.freeze_error)) {
+                            NativeEngine.nativeApplyTransforms()
+                        }
+                        else -> checked(context.getString(R.string.origin_done), context.getString(R.string.origin_error)) {
+                            NativeEngine.nativeSetOrigin(action.originMode)
+                        }
+                    }
+                }
+                if (active != null && fullStack != null) pending?.let { action ->
+                    BakeDialog(fullStack, dismiss = { pending = null }, transform = action, objectName = active.name) {
+                        pending = null
+                        val success = if (action == StackTransform.Freeze) R.string.frozen else R.string.origin_done
+                        checked(context.getString(success), context.getString(R.string.bake_transform_error)) {
+                            fullStack.allowed && NativeEngine.nativeBakeAndTransform(
+                                fullStack.objectId, fullStack.revision, fullStack.lastId, action.originMode
+                            )
+                        }
+                    }
+                }
                 OutlinerSheet(
                     revision = summary.revision,
                     objects = summary.objects,
@@ -791,12 +825,7 @@ fun EditorScreen(
                     onSetSmoothShading = { smooth, angle ->
                         editOrReport(context.getString(R.string.shading_error)) { NativeEngine.nativeSetSmoothShading(smooth, angle) }
                     },
-                    onSetOrigin = { mode ->
-                        checked(context.getString(R.string.origin_done), context.getString(R.string.origin_error)) { NativeEngine.nativeSetOrigin(mode) }
-                    },
-                    onFreezeTransforms = {
-                        checked(context.getString(R.string.frozen), context.getString(R.string.freeze_error)) { NativeEngine.nativeApplyTransforms() }
-                    },
+                    onTransform = ::requestTransform,
                     onRepairMesh = {
                         runMeshToolAction("repair")
                     },

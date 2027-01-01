@@ -6,7 +6,7 @@ ThumbMesh is an Android polygon editor with a Kotlin and Compose interface, a C+
 
 Open a template or create a project in the gallery. Pick an object, vertex, edge or face in the lower toolbar. Drag to orbit, use two fingers to pan and zoom, and hold on a vertex or edge for the magnifier. A two-finger tap undoes an edit and a three-finger tap redoes it. Use the check mark to commit a modeling preview. Back cancels a preview before leaving the editor.
 
-Scroll the toolbar for framing, pivot controls and shortcuts. In short windows, tap **Views** in the dock for snapping and camera controls. On narrow screens, the file menu also contains shading and wireframe controls. In the object inspector, enter position in metres, rotation in degrees and dimensionless scale. World dimensions show the evaluated bounding box. When changing parents, the editor checks the world positions of the object's bounding box corners and those of its descendants. It refuses changes that move a corner by more than 0.01 mm or require shear beyond the local translation, rotation and scale fields. Apply live modifiers before freezing transforms or moving an origin. Check the result before deleting a Boolean operand.
+Scroll the toolbar for framing, pivot controls and shortcuts. In short windows, tap **Views** in the dock for snapping and camera controls. On narrow screens, the file menu also contains shading and wireframe controls. In the object inspector, enter position in metres, rotation in degrees and dimensionless scale. World dimensions show the evaluated bounding box. When changing parents, the editor checks the world positions of the object's bounding box corners and those of its descendants. It refuses changes that move a corner by more than 0.01 mm or require shear beyond the local translation, rotation and scale fields. Check the result before deleting a Boolean operand.
 
 For **Extrude**, select faces or edges. Separate face regions follow their own normal directions. A distance of zero cancels the preview geometry. Enter a nonzero distance to resume, or cancel the tool. A region without a usable direction or with a boundary edge parallel to the extrusion path can be refused.
 
@@ -21,6 +21,8 @@ Use **Move snap** in the scrolling toolbar to switch between increments, a fixed
 The viewport supports a keyboard, mouse wheel and finer stylus picking. With viewport focus, use the arrow keys to step through elements, F to frame the active object, Ctrl+A to select all, Ctrl+Z to undo, Ctrl+Shift+Z to redo and Esc to cancel. Activate the viewport with accessibility services to advance the selection.
 
 **Apply** in a modifier inspector lists every step that will become part of the base mesh. Resolve disabled modifiers or missing Boolean targets first. Steps following the chosen modifier stay editable. Undo restores the original stack.
+
+**Freeze rotation and scale** and the three origin commands in **Scene → Inspector** show the entire modifier stack before changing an object with live modifiers. Check each step and choose **Apply** to keep the visible mesh and remove the stack, or **Cancel** to leave the object editable. One Undo restores the stack and transform together. A disabled or failed step blocks the operation. The editor also refuses the edit if it cannot preserve child transforms, the 0.01 mm world-space tolerance, or the undo snapshot.
 
 ## Protect your work
 

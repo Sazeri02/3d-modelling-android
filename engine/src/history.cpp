@@ -61,6 +61,58 @@ void History::push(const Scene& scene, const std::string& label) {
     enforceBudget();
 }
 
+// The displayed stack and its transform are one edit. Keep the authored mesh
+// by move and share existing immutable history entries until both snapshots fit.
+bool History::bakeAndTransform(Scene& scene, std::optional<OriginMode> origin) {
+    auto* obj = scene.activeObject();
+    if (!obj || obj->locked || scene.session.active || obj->modifiers.empty()) return false;
+    for (const auto& step : obj->modifiers) if (!step.enabled) return false;
+    const auto& result = scene.ensureEvaluated(obj->id);
+    if (result.evaluationFailed || result.vertices.empty()) return false;
+
+    History next = *this;
+    {
+        const auto before = io::serializeScene(scene);
+        if (before.empty() || before.size() > io::maxSceneBytes) return false;
+        next.synchronize(before);
+        if (next.cursor_ < 0) return false;
+        next.detached_ = false;
+    }
+    struct Transform {
+        SceneObject* node;
+        Vec3 position, rotation, scale;
+    };
+    std::vector<Transform> saved;
+    for (auto& node : scene.objects) {
+        if (node.id == obj->id || node.parentId == obj->id)
+            saved.push_back({&node, node.position, node.rotationDeg, node.scale});
+    }
+    Mesh base = std::move(obj->baseMesh);
+    auto modifiers = std::move(obj->modifiers);
+    obj->modifiers.clear();
+    obj->baseMesh = std::move(obj->evaluatedMesh);
+    obj->baseMesh.tagSourceFaces();
+    obj->markDirty();
+
+    const bool applied = origin ? scene.setOrigin(obj->id, *origin) : scene.applyTransforms(obj->id);
+    if (applied) {
+        next.push(scene, origin ? "Bake and Set Origin" : "Bake and Freeze");
+        if (next.canUndo()) {
+            *this = std::move(next);
+            return true;
+        }
+    }
+    obj->baseMesh = std::move(base);
+    obj->modifiers = std::move(modifiers);
+    for (const auto& entry : saved) {
+        entry.node->position = entry.position;
+        entry.node->rotationDeg = entry.rotation;
+        entry.node->scale = entry.scale;
+    }
+    scene.markObjectAndDependentsDirty(obj->id);
+    return false;
+}
+
 bool History::canUndo() const {
     return cursor_ > 0 && cursor_ < static_cast<int>(entries_.size());
 }

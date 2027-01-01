@@ -1027,20 +1027,27 @@ std::vector<uint8_t> serializeScene(const Scene& scene) {
             }
         }
 
-        writeU32(buf, static_cast<uint32_t>(o.baseMesh.selectedEdges.size()));
-        for (const auto& ek : o.baseMesh.selectedEdges) {
-            writeU32(buf, ek.a); writeU32(buf, ek.b);
-        }
-
-        writeU32(buf, static_cast<uint32_t>(o.baseMesh.sharpEdges.size()));
-        for (const auto& ek : o.baseMesh.sharpEdges) {
-            writeU32(buf, ek.a); writeU32(buf, ek.b);
-        }
-
-        writeU32(buf, static_cast<uint32_t>(o.baseMesh.edgeCreases.size()));
-        for (const auto& [ek, c] : o.baseMesh.edgeCreases) {
-            writeU32(buf, ek.a); writeU32(buf, ek.b); writeF32(buf, c);
-        }
+        // History matches exact snapshot bytes. Hash iteration order can
+        // change after reading the same edges back, including after Redo.
+        std::vector<EdgeKey> edges;
+        auto writeEdges = [&](bool withCreases) {
+            std::sort(edges.begin(), edges.end(), [](const EdgeKey& a, const EdgeKey& b) {
+                return a.a != b.a ? a.a < b.a : a.b < b.b;
+            });
+            writeU32(buf, static_cast<uint32_t>(edges.size()));
+            for (const auto& key : edges) {
+                writeU32(buf, key.a);
+                writeU32(buf, key.b);
+                if (withCreases) writeF32(buf, o.baseMesh.edgeCreases.at(key));
+            }
+        };
+        edges.assign(o.baseMesh.selectedEdges.begin(), o.baseMesh.selectedEdges.end());
+        writeEdges(false);
+        edges.assign(o.baseMesh.sharpEdges.begin(), o.baseMesh.sharpEdges.end());
+        writeEdges(false);
+        edges.clear();
+        for (const auto& entry : o.baseMesh.edgeCreases) edges.push_back(entry.first);
+        writeEdges(true);
 
         writeU32(buf, static_cast<uint32_t>(o.modifiers.size()));
         for (const auto& mod : o.modifiers) {

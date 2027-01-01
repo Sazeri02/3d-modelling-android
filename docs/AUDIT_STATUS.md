@@ -4,8 +4,8 @@ The audit baseline is [9bd2027](https://github.com/Sazeri02/3d-modelling-android
 
 | Result | All findings | Original P0 | Meaning |
 | --- | ---: | ---: | --- |
-| Verified | 84 | 12 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
-| Guarded | 3 | 0 | An unsupported action is refused, or the product explicitly limits what it claims. |
+| Verified | 85 | 12 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
+| Guarded | 2 | 0 | An unsupported action is refused, or the product explicitly limits what it claims. |
 | Partial | 4 | 0 | Changes reduce the problem. Additional implementation, specific device coverage or operational sign-off remains. |
 
 This is an engineering assessment. Production approval still depends on the [release checklist](RELEASE.md). A successful fixture does not establish correctness for all models. In particular, the editor makes no guarantee of printable solids or universal asset interchange.
@@ -63,7 +63,7 @@ This is an engineering assessment. Production approval still depends on the [rel
 | S03 | P1 | Freeze, origin changes and parent deletion move other parts | Verified | Plan compensating child transforms before mutating parents. Freeze, origin and deletion preserve child coordinates. Merging refuses a locked child without changing either source. Native document suite. |
 | S04 | P1 | Keep-world parenting can distort a mesh | Guarded | Keep-world checks the local basis and recomputes world bounds for the entire subtree before changing the parent. The corner tolerance is 0.01 mm. Nested 1% scales preserve the cube through undo, redo and reload. Singular parents, unrepresentable shear and excessive rounding are refused without changing the document. |
 | S05 | P1 | World-axis scale follows local axes and the object pivot is ignored | Verified | Transform in the requested basis around the chosen pivot. World X doubled the X dimension and a 90° world-origin rotation took (2,0,0) to (0,0,−2). Unsupported shear is refused. |
-| S06 | P1 | Freeze changes the result of a live modifier stack | Guarded | Freeze and origin changes refuse live stacks. The evaluated array stayed 7.6 units wide. Apply the stack explicitly first. Tested all nine modifier types with Freeze and four origin modes. All refusals preserved evaluated world positions and face loops. |
+| S06 | P1 | Freeze changes the result of a live modifier stack | Verified | Inspector previews the ordered stack and requires explicit confirmation before baking and freezing or moving an origin. Both changes share one undo entry. Tested all nine modifier types with reflected and positive scales across Freeze and four engine origin modes. All 90 cases preserved world positions within 0.01 mm and restored both snapshots on undo and redo. |
 | S07 | P1 | Apply silently consumes disabled or unresolved modifiers | Verified | Apply lists the exact steps to bake. Disabled entries or missing Boolean targets block confirmation. The editor rechecks the plan against the current object and revision. Tests verify refusal, a two-step bake with a later step retained, save, reload, Undo and Redo. |
 | S08 | P1 | Locked objects are still mutable through the outliner and modifiers | Verified | Lock checks protect geometry, transforms, stack and hierarchy edits. Android and native tests reject deletion, modifier addition and edits that would move a locked child. |
 | S09 | P2 | A depth of 65 defeats hierarchy evaluation and cycle checks | Verified | Parent traversal is bounded by the actual graph. A depth-65 chain resolves correctly, rejects an ancestor cycle and fails save preflight for a cyclic fixture. |

@@ -62,7 +62,7 @@ import com.sazeri.thumbmesh.core.SceneObjectDto
 import com.sazeri.thumbmesh.ui.theme.StudioColors
 
 @Composable
-fun OutlinerSheet(
+internal fun OutlinerSheet(
     objects: List<SceneObjectDto>,
     activeObjectId: Int,
     diagnostics: MeshDiagnosticsDto,
@@ -77,8 +77,7 @@ fun OutlinerSheet(
     onSetParent: (Int, Int) -> Unit,
     onUpdateTransform: (Int, Float, Float, Float, Float, Float, Float, Float, Float, Float) -> Unit,
     onSetSmoothShading: (Boolean, Float) -> Unit,
-    onSetOrigin: (Int) -> Unit,
-    onFreezeTransforms: () -> Unit,
+    onTransform: (StackTransform) -> Unit,
     onRepairMesh: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -297,10 +296,10 @@ fun OutlinerSheet(
                     InspectorChip(stringResource(R.string.reset_trs)) {
                         onUpdateTransform(active.id, 0f, 0f, 0f, 0f, 0f, 0f, 1f, 1f, 1f)
                     }
-                    InspectorChip(stringResource(R.string.freeze_trs), onClick = onFreezeTransforms)
-                    InspectorChip(stringResource(R.string.origin_center)) { onSetOrigin(0) }
-                    InspectorChip(stringResource(R.string.origin_bottom)) { onSetOrigin(1) }
-                    InspectorChip(stringResource(R.string.origin_world)) { onSetOrigin(2) }
+                    InspectorChip(stringResource(R.string.freeze_trs)) { onTransform(StackTransform.Freeze) }
+                    InspectorChip(stringResource(R.string.origin_center)) { onTransform(StackTransform.Center) }
+                    InspectorChip(stringResource(R.string.origin_bottom)) { onTransform(StackTransform.Bottom) }
+                    InspectorChip(stringResource(R.string.origin_world)) { onTransform(StackTransform.World) }
                 }
 
                 // Parent selector

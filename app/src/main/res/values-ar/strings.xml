@@ -207,6 +207,14 @@
     <string name="hide_grid">إخفاء شبكة الأرضية</string>
     <string name="show_backfaces">تمييز الأوجه الخلفية</string>
     <string name="hide_backfaces">إخفاء لون الأوجه الخلفية</string>
+    <string name="bake_freeze">تطبيق المعدّلات وتثبيت الدوران والمقياس؟</string>
+    <string name="bake_center">تطبيق المعدّلات ونقل نقطة الأصل إلى المركز؟</string>
+    <string name="bake_bottom">تطبيق المعدّلات ونقل نقطة الأصل إلى الأسفل؟</string>
+    <string name="bake_world">تطبيق المعدّلات ونقل نقطة الأصل إلى أصل العالم؟</string>
+    <string name="bake_all">يطبّق هذا الإجراء المعدّلات التالية على %1$s بالترتيب ثم يزيلها مع الاحتفاظ بالنتيجة المرئية. يعيد التراجع مرة واحدة المعدّلات والتحويل.</string>
+    <string name="bake_transform_error">لم يتغيّر شيء. تحقّق من الأقفال وتحويلات العناصر التابعة والدقة ومساحة التراجع.</string>
+    <string name="history_bake_freeze">تطبيق المعدّلات وتثبيت التحويلات</string>
+    <string name="history_bake_origin">تطبيق المعدّلات ونقل نقطة الأصل</string>
     <string name="bake_title">تطبيق هذه المعدّلات؟</string>
     <string name="bake_explain">ستُطبق الخطوات بالترتيب وتُزال من القائمة. تبقى المعدّلات اللاحقة قابلة للتعديل.</string>
     <string name="bake_blocked">عالج الخطوات المحددة قبل التطبيق. لن يتم تخطي أي خطوة.</string>
@@ -429,7 +437,7 @@
     <string name="transform_readout">الموضع (%1$.3f، %2$.3f، %3$.3f) · الدوران (%4$.1f°، %5$.1f°، %6$.1f°) · المقياس (%7$.3f، %8$.3f، %9$.3f)</string>
     <string name="edit_values">تعديل القيم</string>
     <string name="reset_trs">إعادة ضبط التحويلات</string>
-    <string name="freeze_trs">تثبيت التحويلات</string>
+    <string name="freeze_trs">تثبيت الدوران والمقياس</string>
     <string name="origin_center">الأصل في المركز</string>
     <string name="origin_bottom">الأصل في الأسفل</string>
     <string name="origin_world">أصل العالم</string>

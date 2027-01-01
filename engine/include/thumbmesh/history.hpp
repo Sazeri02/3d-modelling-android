@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace tmesh {
@@ -22,6 +23,9 @@ public:
 
     void clear();
     void push(const Scene& scene, const std::string& label);
+
+    // Pass nullopt to freeze rotation and scale, or an origin mode to move the origin.
+    bool bakeAndTransform(Scene& scene, std::optional<OriginMode> origin);
 
     bool canUndo() const;
     bool canRedo() const;

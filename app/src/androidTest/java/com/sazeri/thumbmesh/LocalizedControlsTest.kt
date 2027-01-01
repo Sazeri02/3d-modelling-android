@@ -21,6 +21,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.sazeri.thumbmesh.core.*
+import com.sazeri.thumbmesh.ui.components.BakeDialog
+import com.sazeri.thumbmesh.ui.components.StackTransform
 import com.sazeri.thumbmesh.ui.components.MaterialSheet
 import com.sazeri.thumbmesh.ui.components.MeshToolsSheet
 import com.sazeri.thumbmesh.ui.components.NumericPill
@@ -83,6 +85,44 @@ class LocalizedControlsTest {
     }
 
     private fun bounds(node: AccessibilityNodeInfo) = Rect().also { node.getBoundsInScreen(it) }
+
+    @Test fun stackConfirmationListsTheStepsAndBlocksDisabledModifiers() {
+        val context = instrumentation.targetContext
+        val applied = AtomicInteger(0)
+        val cancelled = AtomicInteger(0)
+        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+            activity.onActivity { a ->
+                a.setContent {
+                    ThumbMeshTheme {
+                        var enabled by remember { mutableStateOf(false) }
+                        val mod = ModifierDto(2, ModifierType.Array, enabled, 3, 0, 1.4f, 0f)
+                        val plan = requireNotNull(SceneSummary(activeObjectId = 1, activeModifiers = listOf(mod)).bakePlan(2))
+                        BakeDialog(plan, dismiss = { cancelled.incrementAndGet(); enabled = true },
+                            transform = StackTransform.Freeze, objectName = "Assembly") { applied.incrementAndGet() }
+                    }
+                }
+            }
+            fun action(resource: Int): AccessibilityNodeInfo {
+                var button = node(context.getString(resource))
+                while (!button.isClickable) button = requireNotNull(button.parent)
+                return button
+            }
+            node(context.getString(R.string.bake_freeze))
+            val array = context.getString(R.string.mod_array)
+            node(context.getString(R.string.bake_step, 1, context.getString(R.string.bake_disabled, array)))
+            assertFalse(action(R.string.apply).isEnabled)
+            capture("stack-blocked")
+            assertTrue(action(R.string.cancel).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            node(context.getString(R.string.bake_step, 1, array))
+            node(context.getString(R.string.bake_all, "Assembly"))
+            assertEquals(1, cancelled.get())
+            assertEquals(0, applied.get())
+            capture("stack-ready")
+            val button = action(R.string.apply)
+            assertTrue(button.isEnabled && button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            waitFor("Apply callback was not invoked") { applied.get() == 1 }
+        }
+    }
 
     @Test fun reopeningExactInputDiscardsCancelledDraft() {
         val context = instrumentation.targetContext

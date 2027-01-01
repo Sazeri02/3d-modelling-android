@@ -1,5 +1,6 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -13,14 +14,29 @@ import com.sazeri.thumbmesh.R
 import com.sazeri.thumbmesh.core.BakeBlock
 import com.sazeri.thumbmesh.core.BakePlan
 
+internal enum class StackTransform(val originMode: Int, @StringRes val title: Int) {
+    Freeze(-1, R.string.bake_freeze),
+    Center(0, R.string.bake_center),
+    Bottom(1, R.string.bake_bottom),
+    World(2, R.string.bake_world)
+}
+
 @Composable
-internal fun BakeDialog(plan: BakePlan, dismiss: () -> Unit, apply: () -> Unit) {
+internal fun BakeDialog(
+    plan: BakePlan,
+    dismiss: () -> Unit,
+    transform: StackTransform? = null,
+    objectName: String = "",
+    apply: () -> Unit
+) {
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text(stringResource(R.string.bake_title)) },
+        title = { Text(stringResource(transform?.title ?: R.string.bake_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(if (plan.allowed) R.string.bake_explain else R.string.bake_blocked))
+                if (transform != null) Text(stringResource(R.string.bake_all, objectName))
+                if (!plan.allowed) Text(stringResource(R.string.bake_blocked))
+                else if (transform == null) Text(stringResource(R.string.bake_explain))
                 plan.steps.forEachIndexed { i, step ->
                     val name = stringResource(step.modifier.type.titleResource())
                     val line = when (step.blocked) {

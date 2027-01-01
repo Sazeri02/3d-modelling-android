@@ -135,6 +135,8 @@ internal fun String.localizedHistory(context: Context): String {
         "Fill Face" -> R.string.fill_face
         "Flatten" -> R.string.flatten
         "Flip Normals" -> R.string.flip_normals
+        "Bake and Freeze" -> R.string.history_bake_freeze
+        "Bake and Set Origin" -> R.string.history_bake_origin
         "Freeze Transforms" -> R.string.history_freeze_transforms
         "Import Model" -> R.string.history_import_model
         "Initial" -> R.string.history_initial

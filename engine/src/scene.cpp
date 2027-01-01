@@ -163,7 +163,10 @@ struct Placement {
 
 // Recompose in worldMatrix's leaf-to-root order. Rounding at an ancestor
 // can move a distant descendant even when the child's own corners match.
-bool preservesSubtree(const Scene& scene, uint32_t root, uint32_t parent, const Mat4& replacement) {
+using ChildPlan = std::unordered_map<uint32_t, Placement>;
+
+bool preservesSubtree(const Scene& scene, uint32_t root, uint32_t parent, const Mat4& replacement,
+                      const ChildPlan* plan = nullptr, const Mat4* geometryChange = nullptr) {
     std::unordered_map<uint32_t, const SceneObject*> nodes;
     std::unordered_map<uint32_t, std::vector<uint32_t>> children;
     for (const auto& obj : scene.objects) {
@@ -182,25 +185,49 @@ bool preservesSubtree(const Scene& scene, uint32_t root, uint32_t parent, const 
     std::vector<uint32_t> queue{root};
     for (size_t i = 0; i < queue.size(); ++i) {
         const auto* obj = nodes.at(queue[i]);
-        Mat4 suffix = Mat4::identity();
-        for (auto* node = obj; node->id != root; node = nodes.at(node->parentId))
-            suffix = node->localMatrix() * suffix;
-        Mat4 before = nodes.at(root)->localMatrix() * suffix;
-        Mat4 after = replacement * suffix;
+        Mat4 before = Mat4::identity(), after = Mat4::identity();
+        for (auto* node = obj; node->id != root; node = nodes.at(node->parentId)) {
+            const auto local = node->localMatrix();
+            before = local * before;
+            if (plan && node->parentId == root) after = plan->at(node->id).localMatrix() * after;
+            else after = before;
+        }
+        before = nodes.at(root)->localMatrix() * before;
+        after = replacement * after;
         if (!accumulate(nodes.at(root)->parentId, before) || !accumulate(parent, after)) return false;
 
-        auto bounds = obj->baseMesh.bounds();
-        if (!obj->modifiers.empty()) {
-            const auto evaluated = scene.ensureEvaluated(obj->id).bounds();
-            if (evaluated.valid()) bounds.expand(evaluated);
-        }
-        if (!bounds.valid()) bounds.expand(Vec3{});
-        for (int mask = 0; mask < 8; ++mask) {
-            const Vec3 corner{mask & 1 ? bounds.max.x : bounds.min.x,
-                              mask & 2 ? bounds.max.y : bounds.min.y,
-                              mask & 4 ? bounds.max.z : bounds.min.z};
-            const auto drift = before.transformPoint(corner) - after.transformPoint(corner);
-            if (!(drift.length() <= 1e-5f)) return false; // 0.01 mm
+        if (geometryChange && obj->id == root) {
+            // Freeze and origin edits also change local vertices. Check the
+            // exact point computation before committing any child placement.
+            for (const auto& v : obj->baseMesh.vertices) {
+                const auto moved = geometryChange->transformPoint(v.pos);
+                const auto drift = before.transformPoint(v.pos) - after.transformPoint(moved);
+                if (!(drift.length() <= 1e-5f)) return false;
+                // A large translation can round both world coordinates to
+                // the same float even if the new local vertex lost detail.
+                double squared = 0;
+                for (int row = 0; row < 3; ++row) {
+                    double delta = double(before(row,3)) - after(row,3);
+                    for (int col = 0; col < 3; ++col)
+                        delta += double(before(row,col))*v.pos[col] - double(after(row,col))*moved[col];
+                    squared += delta * delta;
+                }
+                if (!(squared <= 1e-10)) return false;
+            }
+        } else {
+            auto bounds = obj->baseMesh.bounds();
+            if (!obj->modifiers.empty()) {
+                const auto evaluated = scene.ensureEvaluated(obj->id).bounds();
+                if (evaluated.valid()) bounds.expand(evaluated);
+            }
+            if (!bounds.valid()) bounds.expand(Vec3{});
+            for (int mask = 0; mask < 8; ++mask) {
+                const Vec3 corner{mask & 1 ? bounds.max.x : bounds.min.x,
+                                  mask & 2 ? bounds.max.y : bounds.min.y,
+                                  mask & 4 ? bounds.max.z : bounds.min.z};
+                const auto drift = before.transformPoint(corner) - after.transformPoint(corner);
+                if (!(drift.length() <= 1e-5f)) return false; // 0.01 mm
+            }
         }
         const auto it = children.find(obj->id);
         if (it != children.end())
@@ -209,14 +236,17 @@ bool preservesSubtree(const Scene& scene, uint32_t root, uint32_t parent, const 
     return true;
 }
 
-bool compensateChildren(Scene& scene, uint32_t id, const Mat4& change) {
-    std::vector<std::pair<SceneObject*, Placement>> plan;
+bool compensateChildren(Scene& scene, uint32_t id, const Mat4& change, const Mat4* replacement = nullptr) {
+    ChildPlan plan;
     for (auto& child : scene.objects) if (child.parentId == id) {
         Placement local;
         if (child.locked || !local.read(change * child.localMatrix())) return false;
-        plan.emplace_back(&child, local);
+        plan.emplace(child.id, local);
     }
-    for (auto& [child, local] : plan) local.apply(*child);
+    if (replacement && !preservesSubtree(scene, id, scene.findObject(id)->parentId, *replacement,
+                                         &plan, &change)) return false;
+    for (auto& child : scene.objects)
+        if (child.parentId == id) plan.at(child.id).apply(child);
     return true;
 }
 } // namespace
@@ -407,7 +437,7 @@ bool Scene::setObjectTransform(uint32_t id, const Vec3& pos, const Vec3& rotDeg,
 
 bool Scene::setOrigin(uint32_t objectId, OriginMode mode) {
     SceneObject* o = findObject(objectId);
-    if (!o || o->locked || o->baseMesh.vertices.empty()) return false;
+    if (!o || o->locked || !o->modifiers.empty() || o->baseMesh.vertices.empty()) return false;
 
     AABB box = o->baseMesh.bounds();
     Vec3 localOffset{};
@@ -419,7 +449,8 @@ bool Scene::setOrigin(uint32_t objectId, OriginMode mode) {
             localOffset = {box.center().x, box.min.y, box.center().z};
             break;
         case OriginMode::WorldOrigin: {
-            Mat4 invW = worldMatrix(objectId).inverse();
+            Mat4 invW;
+            if (!worldMatrix(objectId).tryInverse(invW)) return false;
             localOffset = invW.transformPoint({0.0f, 0.0f, 0.0f});
             break;
         }
@@ -428,13 +459,12 @@ bool Scene::setOrigin(uint32_t objectId, OriginMode mode) {
             break;
     }
 
-    if (!o->modifiers.empty() || !compensateChildren(*this, objectId, Mat4::translate(localOffset * -1.f))) return false;
+    const Vec3 position = o->position + o->localMatrix().transformVector(localOffset);
+    const Mat4 replacement = Mat4::trs(position, Quat::fromEulerDegrees(o->rotationDeg), o->scale);
+    if (!compensateChildren(*this, objectId, Mat4::translate(localOffset * -1.f), &replacement)) return false;
     for (auto& v : o->baseMesh.vertices) v.pos -= localOffset;
     o->baseMesh.recomputeNormals();
-
-    // Compensate object position in parent space so world vertices stay completely stationary!
-    Mat4 rotScale = Mat4::fromQuat(Quat::fromEulerDegrees(o->rotationDeg)) * Mat4::scale(o->scale);
-    o->position += rotScale.transformVector(localOffset);
+    o->position = position;
     markObjectAndDependentsDirty(objectId);
     return true;
 }
@@ -444,12 +474,15 @@ bool Scene::applyTransforms(uint32_t objectId) {
     if (!o || o->locked) return false;
 
     Mat4 bake = Mat4::fromQuat(Quat::fromEulerDegrees(o->rotationDeg)) * Mat4::scale(o->scale);
-    if (!o->modifiers.empty() || !compensateChildren(*this, objectId, bake)) return false;
+    const Mat4 replacement = Mat4::translate(o->position);
+    Mat4 inverse;
+    if (!o->modifiers.empty() || !bake.tryInverse(inverse) ||
+        !compensateChildren(*this, objectId, bake, &replacement)) return false;
     bool flipWinding = (bake.determinant3x3() < 0.0f);
     for (auto& v : o->baseMesh.vertices) {
         v.pos = bake.transformPoint(v.pos);
     }
-    const Mat4 normals = bake.inverse().transpose();
+    const Mat4 normals = inverse.transpose();
     for (auto& f : o->baseMesh.faces) f.transformCorners(bake, normals, flipWinding);
     if (flipWinding) o->baseMesh.markTopologyDirty();
     o->baseMesh.recomputeNormals();
