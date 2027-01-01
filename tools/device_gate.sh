@@ -66,22 +66,40 @@ run_suite() {
     node tools/validate_assets.cjs "$out"/template{0,1,2,3}.glb
 }
 
+sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+[[ $sdk =~ ^[0-9]+$ ]]
 adb install -r "$debug"
 adb install -r "$runner"
 run_suite
+check_history() {
+    # Only fresh emulators have a run-specific history. Never attribute a
+    # developer's previous app crashes to a debug-only test run.
+    if [[ -n $temp ]] && (( sdk >= 30 )); then
+        adb shell dumpsys activity exit-info "$pkg" > "$out/$1-exits.txt"
+        python3 tools/device_health.py exits "$out/$1-exits.txt"
+    fi
+}
+
 check_editor() {
+    local pass xml seen attempt pid after previous=
+    check_history suite
     # Require a real Compose editor on both cold start and restart after process loss.
     for pass in cold reopened; do
         # A slow startup can return a null accessibility root with exit code 0.
         # Use a fresh dump per pass and require a new file from this process.
         xml="/data/local/tmp/thumbmesh-$$-$pass.xml"
         seen=false
-        adb shell am start -S -W "$pkg/.MainActivity"
+        adb shell am start -S -W "$pkg/.MainActivity" | tee "$out/$pass-start.txt"
+        grep -Eq '^Status: ok[[:space:]]*$' "$out/$pass-start.txt"
+        pid=$(adb shell pidof "$pkg" | tr -d '\r')
+        [[ $pid =~ ^[1-9][0-9]*$ && $pid != "$previous" ]] ||
+            { echo "Expected a fresh app process on $pass launch"; exit 1; }
+        previous=$pid
         for attempt in {1..25}; do
             sleep 2
             adb shell uiautomator dump "$xml" | grep -qi "dumped to" || continue
             adb exec-out cat "$xml" > "$out/$pass.xml"
-            if grep -q 'text="Select"' "$out/$pass.xml" && grep -Fq "package=\"$pkg\"" "$out/$pass.xml"; then
+            if python3 tools/device_health.py editor "$out/$pass.xml"; then
                 seen=true
                 break
             fi
@@ -89,7 +107,11 @@ check_editor() {
         if ! "$seen"; then echo "Editor not ready on $pass launch"; exit 1; fi
         adb shell rm -f "$xml"
         adb exec-out screencap -p > "$out/$pass.png"
+        after=$(adb shell pidof "$pkg" | tr -d '\r')
+        echo "$pass PID before UI capture $pid after $after" | tee "$out/$pass-process.txt"
+        [[ $pid == "$after" ]] || { echo "Process changed during $pass launch"; exit 1; }
         adb shell input keyevent KEYCODE_HOME
+        check_history "$pass"
     done
 }
 check_editor

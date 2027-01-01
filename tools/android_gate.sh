@@ -7,4 +7,5 @@ python3 tools/test_release_manifest.py
 python3 tools/test_release_provenance.py
 python3 tools/test_release_dex.py
 python3 tools/test_device_results.py
+python3 tools/test_device_health.py
 python3 tools/test_device_exports.py
