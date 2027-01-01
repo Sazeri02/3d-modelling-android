@@ -133,30 +133,30 @@ fun MaterialSheet(
 
                 // RGB Albedo Color Sliders
                 Text("Color RGB (${(active.r * 255).toInt()}, ${(active.g * 255).toInt()}, ${(active.b * 255).toInt()})", color = StudioColors.TextMuted, fontSize = 10.sp)
-                Slider(
+                CommitSlider(
                     value = active.r.coerceIn(0f, 1f),
                     onValueChange = { onUpdateMaterial(active.index, it, active.g, active.b, active.metallic, active.roughness) },
                     colors = SliderDefaults.colors(thumbColor = StudioColors.AxisX, activeTrackColor = StudioColors.AxisX)
                 )
-                Slider(
+                CommitSlider(
                     value = active.g.coerceIn(0f, 1f),
                     onValueChange = { onUpdateMaterial(active.index, active.r, it, active.b, active.metallic, active.roughness) },
                     colors = SliderDefaults.colors(thumbColor = StudioColors.AxisY, activeTrackColor = StudioColors.AxisY)
                 )
-                Slider(
+                CommitSlider(
                     value = active.b.coerceIn(0f, 1f),
                     onValueChange = { onUpdateMaterial(active.index, active.r, active.g, it, active.metallic, active.roughness) },
                     colors = SliderDefaults.colors(thumbColor = StudioColors.AxisZ, activeTrackColor = StudioColors.AxisZ)
                 )
 
                 Text("Metallic: ${"%.2f".format(active.metallic)}", color = StudioColors.TextMuted, fontSize = 10.sp)
-                Slider(
+                CommitSlider(
                     value = active.metallic.coerceIn(0f, 1f),
                     onValueChange = { onUpdateMaterial(active.index, active.r, active.g, active.b, it, active.roughness) },
                     valueRange = 0f..1f
                 )
                 Text("Roughness: ${"%.2f".format(active.roughness)}", color = StudioColors.TextMuted, fontSize = 10.sp)
-                Slider(
+                CommitSlider(
                     value = active.roughness.coerceIn(0.04f, 1f),
                     onValueChange = { onUpdateMaterial(active.index, active.r, active.g, active.b, active.metallic, it) },
                     valueRange = 0.04f..1f

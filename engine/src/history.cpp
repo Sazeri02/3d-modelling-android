@@ -9,7 +9,7 @@ namespace tmesh {
 
 History::History(size_t maxSteps, size_t maxMemoryBytes)
     : maxSteps_(maxSteps > 0 ? maxSteps : 64),
-      maxMemoryBytes_(maxMemoryBytes >= 1024 * 1024 ? maxMemoryBytes : 16 * 1024 * 1024) {}
+      maxMemoryBytes_(maxMemoryBytes) {}
 
 void History::clear() {
     detached_ = false;

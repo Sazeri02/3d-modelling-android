@@ -43,6 +43,7 @@ fun NumericPill(
     label: String,
     valueText: String,
     modalOp: ModalOpState? = null,
+    onScrubStart: () -> Unit,
     onScrubDelta: (Float) -> Unit,
     onCommitExact: (Float) -> Unit,
     onUpdateModalParam: ((ModalOpState) -> Unit)? = null,
@@ -50,9 +51,11 @@ fun NumericPill(
     onCancelModal: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val currentScrub by androidx.compose.runtime.rememberUpdatedState(onScrubDelta)
+    val currentStart by androidx.compose.runtime.rememberUpdatedState(onScrubStart)
     var showDialog by remember { mutableStateOf(false) }
     var textInput by remember(valueText) {
-        mutableStateOf(valueText.replace(Regex("[^0-9.-]"), "").ifBlank { "0.5" })
+        mutableStateOf(valueText.replace(',', '.').replace(Regex("[^0-9.-]"), "").ifBlank { "0.5" })
     }
 
     Column(
@@ -146,7 +149,7 @@ fun NumericPill(
             if (modalOp != null && onCancelModal != null) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(StudioColors.SurfaceElevated)
                         .border(1.dp, StudioColors.AccentRed.copy(alpha = 0.7f), CircleShape)
@@ -162,9 +165,12 @@ fun NumericPill(
                     .clip(RoundedCornerShape(24.dp))
                     .background(StudioColors.SurfaceGlass)
                     .border(1.5.dp, StudioColors.AccentCyan, RoundedCornerShape(24.dp))
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures { _, dragAmount ->
-                            onScrubDelta(dragAmount)
+                    .pointerInput(modalOp?.kind) {
+                        if (modalOp == null) return@pointerInput
+                        var total = 0f
+                        detectHorizontalDragGestures(onDragStart = { total = 0f; currentStart() }) { _, dragAmount ->
+                            total += dragAmount
+                            currentScrub(total)
                         }
                     }
                     .clickable { showDialog = true }
@@ -180,7 +186,7 @@ fun NumericPill(
             if (modalOp != null && onConfirmModal != null) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(StudioColors.AccentCyan)
                         .clickable(onClick = onConfirmModal),
@@ -193,6 +199,14 @@ fun NumericPill(
     }
 
     if (showDialog) {
+        val number = textInput.trim().replace(',', '.').toFloatOrNull()?.takeIf { value ->
+            value.isFinite() && when (modalOp?.kind) {
+                ModalOpKind.Inset -> value in 0.02f..0.9f
+                ModalOpKind.LoopCut -> value in 0.05f..0.95f
+                ModalOpKind.Bevel -> value > 0f
+                else -> !valueText.endsWith("×") || value >= 0.05f
+            }
+        }
         AlertDialog(
             onDismissRequest = { showDialog = false },
             title = { Text("Exact $label") },
@@ -202,14 +216,15 @@ fun NumericPill(
                         value = textInput,
                         onValueChange = { textInput = it },
                         singleLine = true,
+                        isError = number == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        label = { Text("Value") }
+                        label = { Text(if (number == null) "Enter a valid value" else "Value") }
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    textInput.toFloatOrNull()?.let { onCommitExact(it) }
+                TextButton(enabled = number != null, onClick = {
+                    number?.let { onCommitExact(it) }
                     showDialog = false
                 }) { Text("Apply") }
             },

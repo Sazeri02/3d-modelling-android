@@ -73,7 +73,7 @@ fun TopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        IconButton(onClick = onOpenGallery, modifier = Modifier.size(38.dp)) {
+        IconButton(onClick = onOpenGallery, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Rounded.Folder, contentDescription = "Projects", tint = StudioColors.TextPrimary, modifier = Modifier.size(20.dp))
         }
 
@@ -87,7 +87,7 @@ fun TopBar(
             modifier = Modifier.weight(1f).padding(end = 4.dp)
         )
 
-        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(48.dp)) {
             Icon(
                 Icons.AutoMirrored.Rounded.Undo,
                 contentDescription = "Undo",
@@ -95,7 +95,7 @@ fun TopBar(
                 modifier = Modifier.size(20.dp)
             )
         }
-        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(48.dp)) {
             Icon(
                 Icons.AutoMirrored.Rounded.Redo,
                 contentDescription = "Redo",
@@ -119,7 +119,7 @@ fun TopBar(
             )
         }
 
-        IconButton(onClick = onToggleWire, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onToggleWire, modifier = Modifier.size(48.dp)) {
             Icon(
                 Icons.Rounded.GridOn,
                 contentDescription = "Wireframe",
@@ -129,15 +129,15 @@ fun TopBar(
         }
 
         Box {
-            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.Rounded.IosShare, contentDescription = "File & Viewport", tint = StudioColors.AccentAmber, modifier = Modifier.size(20.dp))
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.IosShare, contentDescription = androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.file_menu), tint = StudioColors.AccentAmber, modifier = Modifier.size(20.dp))
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(text = { Text("Save Project") }, onClick = { menuOpen = false; onSave() })
                 DropdownMenuItem(text = { Text("Export GLB (glTF 2.0)") }, onClick = { menuOpen = false; onExportGLB() })
                 DropdownMenuItem(text = { Text("Export OBJ + MTL") }, onClick = { menuOpen = false; onExportOBJ() })
-                DropdownMenuItem(text = { Text("Export STL (3D Print)") }, onClick = { menuOpen = false; onExportSTL() })
-                DropdownMenuItem(text = { Text("Import GLB / glTF / OBJ / STL...") }, onClick = { menuOpen = false; onImportModel() })
+                DropdownMenuItem(text = { Text("Export STL (millimeters)") }, onClick = { menuOpen = false; onExportSTL() })
+                DropdownMenuItem(text = { Text("Import GLB / glTF / OBJ / STL (mm)…") }, onClick = { menuOpen = false; onImportModel() })
                 HorizontalDivider()
                 DropdownMenuItem(
                     text = { Text(if (showGrid) "Hide Ground Grid" else "Show Ground Grid") },

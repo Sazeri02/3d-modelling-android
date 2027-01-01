@@ -151,6 +151,9 @@ data class MeshDiagnosticsDto(
     val ngons: Int = 0,
     val boundaryEdges: Int = 0,
     val surfaceArea: Float = 0f,
+    val sizeX: Float = 0f,
+    val sizeY: Float = 0f,
+    val sizeZ: Float = 0f,
     val volume: Float = 0f
 )
 
@@ -226,6 +229,7 @@ data class CameraBasis(
 data class SceneSummary(
     val revision: Long = 0,
     val historyDiscarded: Boolean = false,
+    val evaluationFailed: Boolean = false,
     val name: String = "Untitled Project",
     val activeObjectId: Int = 0,
     val selectMode: SelectMode = SelectMode.Face,
@@ -263,6 +267,11 @@ data class SceneSummary(
             var orient = TransformOrientation.World
             var revision = 0L
             var historyDiscarded = false
+            var evaluationFailed = false
+            val versioned = raw.startsWith("SCHEMA|")
+            require(!versioned || raw.startsWith("SCHEMA|1\n")) { "Unsupported scene summary" }
+            fun decode(field: String) = if (!versioned) field else field
+                .replace("%7C","|").replace("%0A","\n").replace("%0D","\r").replace("%25","%")
             var selCount = 0
             var diag = MeshDiagnosticsDto()
             val objects = mutableListOf<SceneObjectDto>()
@@ -274,7 +283,7 @@ data class SceneSummary(
                 val p = line.split('|')
                 when (p.firstOrNull()) {
                     "HEADER" -> if (p.size >= 8) {
-                        name = p[1]
+                        name = decode(p[1])
                         activeId = p[2].toIntOrNull() ?: 0
                         selMode = SelectMode.fromCode(p[3].toIntOrNull() ?: 3)
                         tris = p[4].toIntOrNull() ?: 0
@@ -282,13 +291,14 @@ data class SceneSummary(
                         canUndo = p[6] == "1"
                         canRedo = p[7] == "1"
                         if (p.size >= 14) {
-                            undoLabel = p[8]
-                            redoLabel = p[9]
+                            undoLabel = decode(p[8])
+                            redoLabel = decode(p[9])
                             ortho = p[10] == "1"
                             pivot = PivotMode.fromCode(p[11].toIntOrNull() ?: 0)
                             orient = TransformOrientation.fromCode(p[12].toIntOrNull() ?: 0)
                             revision = p.getOrNull(14)?.toLongOrNull() ?: 0
                             historyDiscarded = p.getOrNull(15) == "1"
+                            evaluationFailed = p.getOrNull(16) == "1"
                             selCount = p[13].toIntOrNull() ?: 0
                         }
                     }
@@ -300,14 +310,17 @@ data class SceneSummary(
                             ngons = p[4].toIntOrNull() ?: 0,
                             boundaryEdges = p[5].toIntOrNull() ?: 0,
                             surfaceArea = p[6].toFloatOrNull() ?: 0f,
-                            volume = p[7].toFloatOrNull() ?: 0f
+                            volume = p[7].toFloatOrNull() ?: 0f,
+                            sizeX = p.getOrNull(8)?.toFloatOrNull() ?: 0f,
+                            sizeY = p.getOrNull(9)?.toFloatOrNull() ?: 0f,
+                            sizeZ = p.getOrNull(10)?.toFloatOrNull() ?: 0f
                         )
                     }
                     "OBJ" -> if (p.size >= 8) {
                         objects.add(
                             SceneObjectDto(
                                 id = p[1].toIntOrNull() ?: 0,
-                                name = p[2],
+                                name = decode(p[2]),
                                 visible = p[3] == "1",
                                 locked = p[4] == "1",
                                 faces = p[5].toIntOrNull() ?: 0,
@@ -351,7 +364,7 @@ data class SceneSummary(
                         mats.add(
                             MaterialDto(
                                 index = p[1].toIntOrNull() ?: 0,
-                                name = p[2],
+                                name = decode(p[2]),
                                 r = p[3].toFloatOrNull() ?: 0.78f,
                                 g = p[4].toFloatOrNull() ?: 0.80f,
                                 b = p[5].toFloatOrNull() ?: 0.85f,
@@ -365,6 +378,7 @@ data class SceneSummary(
             return SceneSummary(
                 revision = revision,
                 historyDiscarded = historyDiscarded,
+                evaluationFailed = evaluationFailed,
                 name = name,
                 activeObjectId = activeId,
                 selectMode = selMode,

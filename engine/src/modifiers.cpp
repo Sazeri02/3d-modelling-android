@@ -440,7 +440,8 @@ Mesh evaluateModifier(const Mesh& input, const Modifier& mod, const Mesh* boolea
                 }
             }
             if (!copy.selectedEdges.empty()) {
-                ops::bevelEdges(copy, mod.bevelWidth, mod.bevelSegments, mod.bevelProfile);
+                if (!ops::bevelEdges(copy, mod.bevelWidth, mod.bevelSegments, mod.bevelProfile).ok)
+                    copy.evaluationFailed = true;
             }
             return copy;
         }

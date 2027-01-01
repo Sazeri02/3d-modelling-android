@@ -45,12 +45,18 @@ enum class ModalOpType : uint8_t {
     Poke = 8
 };
 
+struct ImageData {
+    std::string mime;
+    std::vector<uint8_t> bytes;
+};
+
 struct Material {
     uint32_t id = 0;
     std::string name = "Default";
     Vec4 baseColor{0.78f, 0.80f, 0.85f, 1.0f};
     float metallic = 0.08f;
     float roughness = 0.45f;
+    std::shared_ptr<const ImageData> baseColorImage;
     Vec3 emissive{0.0f, 0.0f, 0.0f};
 };
 
@@ -128,6 +134,8 @@ public:
     Scene();
 
     void resetWithDefaultCube();
+    // Budget for one evaluated mesh, including estimated temporary and GPU buffers.
+    size_t evaluationBudgetBytes = 128u*1024*1024;
     void clear();
 
     SceneObject* findObject(uint32_t id);

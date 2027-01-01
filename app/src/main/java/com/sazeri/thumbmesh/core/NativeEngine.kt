@@ -6,7 +6,8 @@ object NativeEngine {
     }
 
     // Lifecycle & GL
-    external fun nativeInitGL()
+    external fun nativeSetMemoryBudget(mib: Int)
+    external fun nativeInitGL(): Boolean
     external fun nativeResize(width: Int, height: Int)
     external fun nativeRender(): Boolean
     external fun nativeReleaseGL()
@@ -37,6 +38,7 @@ object NativeEngine {
     external fun nativePickAt(xPx: Float, yPx: Float, selectAction: Int, radiusPx: Float): Boolean
     external fun nativeBoxSelect(x0: Float, y0: Float, x1: Float, y1: Float, selectAction: Int): Int
     external fun nativeSelectLoopAt(xPx: Float, yPx: Float, ring: Boolean): Boolean
+    external fun nativeStepSelection(delta: Int): Int
     external fun nativeSelectAll()
     external fun nativeClearSelection()
     external fun nativeInvertSelection()
@@ -75,7 +77,7 @@ object NativeEngine {
         px: Float, py: Float, pz: Float,
         rx: Float, ry: Float, rz: Float,
         sx: Float, sy: Float, sz: Float
-    )
+    ): Boolean
     external fun nativeSetParent(childId: Int, parentId: Int): Boolean
     external fun nativeDuplicateObject(id: Int): Int
     external fun nativeDeleteObject(id: Int): Boolean
@@ -87,7 +89,7 @@ object NativeEngine {
     external fun nativeRepairMesh(): Int
 
     // Direct & Pro Modeling Ops
-    external fun nativeTransformDelta(toolMode: Int, axisLock: Int, dx: Float, dy: Float, dz: Float)
+    external fun nativeTransformDelta(toolMode: Int, axisLock: Int, dx: Float, dy: Float, dz: Float): Boolean
     external fun nativeExtrude(distance: Float, axisLock: Int, extrudeMode: Int = 0): Boolean
     external fun nativeInset(thickness: Float, depth: Float = 0f, individual: Boolean = false): Boolean
     external fun nativeBevel(width: Float, segments: Int, profile: Float = 0.5f): Boolean
@@ -119,7 +121,7 @@ object NativeEngine {
     external fun nativeToggleModifier(modId: Int, enabled: Boolean)
     external fun nativeReorderModifier(modId: Int, delta: Int): Boolean
     external fun nativeRemoveModifier(modId: Int)
-    external fun nativeApplyModifier(modId: Int)
+    external fun nativeApplyModifier(modId: Int): Boolean
     external fun nativeUpdateModifierParams(
         modId: Int,
         intA: Int,
@@ -133,7 +135,7 @@ object NativeEngine {
     )
 
     // Materials
-    external fun nativeAssignMaterial(materialIndex: Int)
+    external fun nativeAssignMaterial(materialIndex: Int): Boolean
     external fun nativeUpdateMaterial(matIdx: Int, r: Float, g: Float, b: Float, metallic: Float, roughness: Float)
     external fun nativeAddMaterial(name: String, r: Float, g: Float, b: Float, metallic: Float, roughness: Float): Int
     external fun nativeDeleteMaterial(matIdx: Int): Boolean

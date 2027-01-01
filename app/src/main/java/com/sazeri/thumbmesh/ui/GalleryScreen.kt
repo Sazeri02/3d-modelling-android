@@ -64,6 +64,8 @@ fun GalleryScreen(
     projects: List<ProjectMeta>,
     hasActive: Boolean,
     onRestore: () -> Unit,
+    onRestoreBackup: () -> Unit,
+    onBackup: (ProjectMeta) -> Unit,
     onCreateNew: (title: String, templateId: Int) -> Unit,
     onOpenProject: (ProjectMeta) -> Unit,
     onRenameProject: (ProjectMeta, String) -> Unit,
@@ -89,14 +91,17 @@ fun GalleryScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column {
                 Text("ThumbMesh Studio", color = StudioColors.TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                Text("Pro Mobile 3D Modeler · GLB / glTF / OBJ / STL", color = StudioColors.TextMuted, fontSize = 12.sp)
+                Text("Editable projects · GLB, glTF, OBJ and STL (mm)", color = StudioColors.TextMuted, fontSize = 12.sp)
             }
-            TextButton(onClick = onRestore) { Text("Restore last") }
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            TextButton(onClick = onRestoreBackup) { Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.restore_backup)) }
+            TextButton(onClick = onRestore) { Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.undo_trash)) }
             TextButton(enabled = hasActive, onClick = onReturnToEditor) {
-                Text("Canvas", color = StudioColors.AccentCyan, fontWeight = FontWeight.Bold)
+                Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.canvas), color = StudioColors.AccentCyan, fontWeight = FontWeight.Bold)
+            }
             }
         }
 
@@ -108,7 +113,7 @@ fun GalleryScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentCyan)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                Text(" New Project", fontWeight = FontWeight.Bold)
+                Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.new_project), fontWeight = FontWeight.Bold)
             }
             Button(
                 enabled = hasActive,
@@ -167,18 +172,16 @@ fun GalleryScreen(
             }
         } else {
                 items(projects, key = { it.fileName }) { proj ->
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(StudioColors.SurfaceElevated)
                             .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(16.dp))
                             .clickable { onOpenProject(proj) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
-                        Icon(Icons.Rounded.ViewInAr, contentDescription = null, tint = StudioColors.AccentCyan, modifier = Modifier.size(28.dp))
-                        Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Column {
                             Text(proj.title, color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
                                 "${dateFmt.format(Date(proj.lastModifiedMs))} · ${(proj.sizeBytes / 1024).coerceAtLeast(1)} KB",
@@ -186,6 +189,8 @@ fun GalleryScreen(
                                 fontSize = 11.sp
                             )
                         }
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                        TextButton(onClick = { onBackup(proj) }) { Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.project_backup)) }
                         IconButton(onClick = { renameTarget = proj; renameTitle = proj.title }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Rename", tint = StudioColors.TextMuted, modifier = Modifier.size(17.dp))
                         }
@@ -194,6 +199,7 @@ fun GalleryScreen(
                         }
                         IconButton(onClick = { deleting = proj }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioColors.AccentRed, modifier = Modifier.size(17.dp))
+                        }
                         }
                     }
                 }

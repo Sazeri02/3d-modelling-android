@@ -5,6 +5,15 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(THUMBMESH_SANITIZE "Check host builds for memory errors and undefined behavior" OFF)
+if (THUMBMESH_SANITIZE)
+    if (ANDROID OR MSVC)
+        message(FATAL_ERROR "Use a GCC or Clang host toolchain for THUMBMESH_SANITIZE")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
 add_library(thumbmesh_engine STATIC
     src/mesh.cpp
     src/primitives.cpp
@@ -48,4 +57,9 @@ if (THUMBMESH_BUILD_TESTS)
     add_executable(thumbmesh_engine_tests tests/engine_tests.cpp)
     target_link_libraries(thumbmesh_engine_tests PRIVATE thumbmesh_engine)
     add_test(NAME thumbmesh_engine_tests COMMAND thumbmesh_engine_tests)
+    foreach(suite topology_sweep document_regressions)
+        add_executable(${suite} tests/${suite}.cpp)
+        target_link_libraries(${suite} PRIVATE thumbmesh_engine)
+        add_test(NAME ${suite} COMMAND ${suite})
+    endforeach()
 endif()

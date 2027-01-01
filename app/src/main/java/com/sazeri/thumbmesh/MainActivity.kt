@@ -95,19 +95,34 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                var backupSource by rememberSaveable { mutableStateOf<String?>(null) }
+                val backupPicker = rememberLauncherForActivityResult(
+                    ActivityResultContracts.CreateDocument("application/octet-stream")
+                ) { uri ->
+                    val source = backupSource
+                    backupSource = null
+                    if (uri != null && source != null) transition {
+                        if (!withContext(Dispatchers.IO) { repo.writeBackup(source, uri) })
+                            problem = "Backup failed. The local project is unchanged."
+                    }
+                }
+                val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) transition {
+                        if (withContext(Dispatchers.IO) { repo.restoreBackup(uri) } == null)
+                            problem = "This file could not be restored. Choose a ThumbMesh project."
+                        refreshGallery()
+                    }
+                }
+
+                val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
                     val target = importTarget
                     importTarget = null
-                    if (uri != null && target != null && current == target) transition {
-                        val ok = withContext(Dispatchers.IO) {
-                            val file = repo.stageImportUri(uri) ?: return@withContext false
-                            try { repo.importInto(target, file) } finally { file.delete() }
-                        }
-                        if (ok) {
+                    if (uris.isNotEmpty() && target != null && current == target) transition {
+                        if (withContext(Dispatchers.IO) { repo.importSelection(target, uris) }) {
                             bind(target)
                             inGallery = false
                             if (!withContext(Dispatchers.IO) { repo.saveCurrent(target) }) problem = "Import succeeded but saving failed."
-                        } else problem = "Could not import this file. The project is unchanged."
+                        } else problem = "Import failed. Select one supported model and its companion files together. The project is unchanged."
                     }
                 }
 
@@ -118,6 +133,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(Unit) {
+                    val memory = context.getSystemService(android.app.ActivityManager::class.java)
+                    withContext(Dispatchers.Default) {
+                        NativeEngine.nativeSetMemoryBudget(if (memory.isLowRamDevice) 48 else memory.memoryClass/2)
+                    }
                     val restoreGallery = inGallery
                     refreshGallery()
                     val name = requestedFile ?: projects.firstOrNull()?.fileName
@@ -142,6 +161,12 @@ class MainActivity : ComponentActivity() {
                     GalleryScreen(
                         projects = projects,
                         hasActive = active != null,
+                        onBackup = { project ->
+                            backupSource = project.fileName
+                            val title = ProjectRepository.sanitizeFileName(project.title).ifBlank { "Project" }
+                            backupPicker.launch("$title.tmesh")
+                        },
+                        onRestoreBackup = { restorePicker.launch(arrayOf("*/*")) },
                         onRestore = { transition {
                             if (!withContext(Dispatchers.IO) { repo.restoreLastDeleted() }) problem = "No project could be restored."
                             refreshGallery()
@@ -186,7 +211,7 @@ class MainActivity : ComponentActivity() {
                         summary = summary,
                         onRefreshSummary = ::refresh,
                         onOpenGallery = {
-                            scope.launch {
+                            transition {
                                 if (withContext(Dispatchers.IO) { repo.saveCurrent(active) }) {
                                     refreshGallery()
                                     inGallery = true

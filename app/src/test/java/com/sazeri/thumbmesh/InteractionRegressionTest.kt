@@ -1,0 +1,38 @@
+package com.sazeri.thumbmesh
+
+import com.sazeri.thumbmesh.core.*
+import com.sazeri.thumbmesh.core.GestureController.Output
+import org.junit.Assert.*
+import org.junit.Test
+
+class InteractionRegressionTest {
+    @Test fun cumulativePanNeverUndoes() {
+        val g = GestureController()
+        g.onDown(80f,100f,1000,1)
+        g.onPointerDown(80f,100f,180f,100f,2)
+        repeat(12) { val x=2f*(it+1); g.onMoveTwo(80f+x,100f,180f+x,100f) }
+        g.onPointerUp(104f,100f)
+        assertEquals(Output.None, g.onUp(104f,100f,1200,SelectMode.Face))
+    }
+
+    @Test fun firstMoveIncludesDisplacementAndCancellationClearsState() {
+        val g = GestureController()
+        g.onDown(100f,100f,1000,1)
+        val move = g.onMoveSingle(140f,160f,1010,ToolMode.Move,SelectMode.Face,false) as Output.BeginTransform
+        assertEquals(40f,move.totalDx,0f)
+        assertEquals(60f,move.totalDy,0f)
+        g.cancel()
+        assertEquals(Output.None, g.onUp(140f,160f,1020,SelectMode.Face))
+        g.onDown(100f,100f,1100,1)
+        assertTrue(g.onUp(100f,100f,1600,SelectMode.Face) is Output.ShowRadialMenu)
+    }
+
+    @Test fun snappedExtrusionIsIndependentOfEventRate() {
+        val start = ModalOpState(ModalOpKind.Extrude,.40f,0f,0,false)
+        for (n in listOf(1,5,20,100)) {
+            var result = start.primary
+            repeat(n) { result = GestureController.modalValue(start,100f*(it+1)/n,SnapSettings()) }
+            assertEquals(1f,result,0f)
+        }
+    }
+}

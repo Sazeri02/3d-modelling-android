@@ -1,3 +1,4 @@
+#include <chrono>
 #include "renderer.hpp"
 #include "thumbmesh/history.hpp"
 #include "thumbmesh/io.hpp"
@@ -20,6 +21,7 @@ using namespace tmesh;
 namespace {
 
 std::mutex g_mutex;
+Vec2 g_gizmoStart{};
 Scene g_scene;
 History g_history(128, 32 * 1024 * 1024);
 gl::Renderer g_renderer;
@@ -66,7 +68,10 @@ std::string escapeField(const std::string& s) {
     std::string out;
     out.reserve(s.size());
     for (char c : s) {
-        if (c == '|' || c == '\n' || c == '\r' || c == ';') out.push_back(' ');
+        if (c=='%') out += "%25";
+        else if (c=='|') out += "%7C";
+        else if (c=='\n') out += "%0A";
+        else if (c=='\r') out += "%0D";
         else out.push_back(c);
     }
     return out;
@@ -123,6 +128,7 @@ void buildSceneTemplate(int templateId, const std::string& name) {
     g_historyDiscarded = false;
     checkpoint("New Project");
     g_renderer.camera = gl::CameraState{};
+    g_renderer.camera.aspect = float(g_renderer.width())/std::max(1,g_renderer.height());
     g_renderer.invalidateCache();
 }
 
@@ -131,12 +137,19 @@ void buildSceneTemplate(int templateId, const std::string& name) {
 extern "C" {
 
 // --- Lifecycle & Rendering ---
-
 JNIEXPORT void JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetMemoryBudget(JNIEnv*, jobject, jint mib) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    g_scene.evaluationBudgetBytes = size_t(std::clamp<int>(mib,32,256))*1024*1024;
+    for (auto& obj : g_scene.objects) obj.markDirty();
+}
+
+
+JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeInitGL(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
     ensureHistorySeeded();
-    g_renderer.init();
+    return g_renderer.init() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
@@ -148,7 +161,14 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeResize(JNIEnv*, jobject, jint 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRender(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    bool animating = g_renderer.camera.stepAnimation(0.016f);
+    using Clock = std::chrono::steady_clock;
+    static auto last = Clock::now();
+    static bool continuing = false;
+    const auto now = Clock::now();
+    const float elapsed = continuing ? std::chrono::duration<float>(now-last).count() : 0.f;
+    last = now;
+    bool animating = g_renderer.camera.stepAnimation(elapsed);
+    continuing = animating;
     g_renderer.render(g_scene);
     return animating ? JNI_TRUE : JNI_FALSE;
 }
@@ -265,7 +285,7 @@ JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetSnapConfig(JNIEnv*, jobject, jboolean enabled, jfloat gridStep, jfloat angleStep) {
     std::lock_guard<std::mutex> lk(g_mutex);
     g_snapConfig.enabled = enabled;
-    g_snapConfig.gridStep = std::max(0.01f, gridStep);
+    g_renderer.gridStep = g_snapConfig.gridStep = std::max(0.01f, gridStep);
     g_snapConfig.angleStepDeg = std::max(1.0f, angleStep);
 }
 
@@ -314,6 +334,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativePickGizmoHandle(JNIEnv*, jobje
         by = w.transformVector({0, 1, 0}).normalized({0, 1, 0});
         bz = w.transformVector({0, 0, 1}).normalized({0, 0, 1});
     }
+    g_gizmoStart = {xPx,yPx};
     GizmoHandle h = pickGizmoHandle(
         pivot, bx, by, bz, g_renderer.gizmoWorldScale(pivot),
         g_renderer.activeToolMode, {xPx, yPx},
@@ -330,7 +351,49 @@ JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetSelectMode(JNIEnv*, jobject, jint mode) {
     std::lock_guard<std::mutex> lk(g_mutex);
     if (g_scene.session.active) return;
-    g_scene.selectMode = static_cast<SelectMode>(std::clamp<int>(mode, 0, 3));
+    const auto next = static_cast<SelectMode>(std::clamp<int>(mode, 0, 3));
+    if (next != g_scene.selectMode) {
+        for (auto& obj : g_scene.objects) obj.baseMesh.clearSelection();
+        g_scene.selectMode = next;
+    }
+}
+
+// Equivalent single-element selection for switch access and hardware keyboards.
+JNIEXPORT jint JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeStepSelection(JNIEnv*, jobject, jint delta) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return -1;
+    auto* obj = g_scene.activeObject();
+    if (g_scene.selectMode==SelectMode::Object) {
+        std::vector<uint32_t> ids;
+        for (const auto& o : g_scene.objects) if (o.visible && !o.locked) ids.push_back(o.id);
+        if (ids.empty()) return -1;
+        auto it = std::find(ids.begin(),ids.end(),g_scene.activeObjectId);
+        int index = it==ids.end() ? 0 : (int(it-ids.begin())+int(ids.size())+delta)%int(ids.size());
+        g_scene.activeObjectId = ids[index];
+        return index;
+    }
+    if (!obj || obj->locked || !obj->visible) return -1;
+    auto& mesh = obj->baseMesh;
+    bool vertices = g_scene.selectMode==SelectMode::Vertex, edges = g_scene.selectMode==SelectMode::Edge;
+    int count = vertices ? mesh.vertices.size() : edges ? mesh.edges().size() : mesh.faces.size();
+    if (!count) return -1;
+    int next = 0;
+    for (int i=0; i<count; ++i) {
+        if (vertices ? mesh.vertices[i].selected : edges ?
+            mesh.isEdgeSelected(mesh.edges()[i].v0,mesh.edges()[i].v1) : mesh.faces[i].selected) {
+            next = (i+count+delta)%count;
+            break;
+        }
+    }
+    mesh.clearSelection();
+    if (vertices) mesh.vertices[next].selected=true;
+    else if (edges) {
+        auto edge = mesh.edges()[next];
+        mesh.setEdgeSelected(edge.v0, edge.v1, true);
+    } else mesh.faces[next].selected=true;
+    mesh.markGeometryDirty();
+    return next;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -351,6 +414,14 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativePickAt(JNIEnv*, jobject, jfloa
         return JNI_FALSE;
     }
 
+    if (g_scene.selectMode == SelectMode::Object) {
+        if (act==SelectAction::Subtract || (act==SelectAction::Toggle && g_scene.activeObjectId==res.objectId)) {
+            if (g_scene.activeObjectId!=res.objectId) return JNI_FALSE;
+            g_scene.activeObjectId=0;
+            return JNI_TRUE;
+        }
+        if (act==SelectAction::Add && g_scene.activeObjectId && g_scene.activeObjectId!=res.objectId) return JNI_FALSE;
+    }
     g_scene.activeObjectId = res.objectId;
     SceneObject* o = g_scene.findObject(res.objectId);
     if (!o) return JNI_FALSE;
@@ -515,19 +586,44 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUpdateScreenTransform(
         g_renderer.activeAxisGuide = g_scene.session.axisLock;
     }
 
-    // True camera-aligned screen-to-world delta projection!
-    float wpp = g_renderer.camera.worldUnitsPerPixel(static_cast<float>(g_renderer.height()));
-    Vec3 camRight = g_renderer.camera.right();
-    Vec3 camUp = g_renderer.camera.up();
-    Vec3 worldDelta = camRight * (totalScreenDx * wpp) + camUp * (-totalScreenDy * wpp);
-
-    float totalAngleDeg = totalScreenDx * 0.42f;
-    float totalScale = std::max(0.05f, 1.0f + totalScreenDx * 0.005f);
-
-    g_scene.updateTransformSession(
-        worldDelta, totalAngleDeg, totalScale,
-        g_snapConfig.enabled, g_snapConfig.gridStep, g_snapConfig.angleStepDeg
-    );
+    const auto& edit = g_scene.session;
+    const Vec2 drag{totalScreenDx,totalScreenDy};
+    const float w = g_renderer.width(), h = g_renderer.height();
+    const Mat4 vp = g_renderer.viewProj();
+    const Vec3 pivot = edit.pivotWorld;
+    Vec2 origin, end;
+    float depth;
+    const bool axis = edit.axisLock >= AxisLock::X && edit.axisLock <= AxisLock::Z;
+    const Vec3 direction = edit.axisLock==AxisLock::X || edit.axisLock==AxisLock::YZ ? edit.basisX :
+                           edit.axisLock==AxisLock::Z || edit.axisLock==AxisLock::XY ? edit.basisZ : edit.basisY;
+    const auto& camera = g_renderer.camera;
+    float wpp = camera.worldUnitsPerPixel(h);
+    Vec3 worldDelta = (camera.right()*drag.x - camera.up()*drag.y)*wpp;
+    float pixels = std::abs(drag.y)>std::abs(drag.x) ? -drag.y : drag.x;
+    float degrees = pixels*.42f;
+    if (projectToScreen(pivot,vp,w,h,origin,depth)) {
+        const float size = g_renderer.gizmoWorldScale(pivot);
+        if (axis && projectToScreen(pivot+direction*size,vp,w,h,end,depth) && (end-origin).length()>1.f) {
+            pixels = drag.dot((end-origin).normalized());
+            worldDelta = direction * (size*pixels/(end-origin).length());
+        }
+        if (g_renderer.hoveredGizmoHandle!=GizmoHandle::None) {
+            const Vec3 normal = edit.axisLock==AxisLock::Free ? camera.forward() : direction;
+            const auto inverse = vp.inverse();
+            Vec3 start, finish;
+            float distance;
+            if (rayPlaneIntersect(unprojectRay(g_gizmoStart,w,h,inverse),pivot,normal,distance,start) &&
+                rayPlaneIntersect(unprojectRay(g_gizmoStart+drag,w,h,inverse),pivot,normal,distance,finish)) {
+                if (!axis) worldDelta = finish-start;
+                Vec3 a = start-pivot, b = finish-pivot;
+                if (a.lengthSq()>1e-9f && b.lengthSq()>1e-9f)
+                    degrees = std::atan2(normal.dot(a.cross(b)),a.dot(b))*kRadToDeg;
+            }
+        }
+    }
+    if (!g_scene.updateTransformSession(worldDelta, degrees, std::max(.05f,1.f+pixels*.005f),
+                                        g_snapConfig.enabled, g_snapConfig.gridStep, g_snapConfig.angleStepDeg))
+        return env->NewStringUTF("Unsupported transform");
 
     char buf[64]{};
     if (g_scene.session.opType == ModalOpType::Rotate) {
@@ -680,7 +776,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetObjectFlags(JNIEnv*, jobjec
     }
 }
 
-JNIEXPORT void JNICALL
+JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetObjectTransform(
     JNIEnv*, jobject, jint id,
     jfloat px, jfloat py, jfloat pz,
@@ -688,10 +784,12 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetObjectTransform(
     jfloat sx, jfloat sy, jfloat sz
 ) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    if (g_scene.session.active) return;
+    if (g_scene.session.active) return JNI_FALSE;
     if (g_scene.setObjectTransform(static_cast<uint32_t>(id), {px, py, pz}, {rx, ry, rz}, {sx, sy, sz})) {
         checkpoint("Edit Transform");
+        return JNI_TRUE;
     }
+    return JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -792,65 +890,35 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRepairMesh(JNIEnv*, jobject) {
 
 // --- Direct & Pro Modeling Operations ---
 
-JNIEXPORT void JNICALL
+JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeTransformDelta(
     JNIEnv*, jobject, jint toolMode, jint axisLock, jfloat dx, jfloat dy, jfloat dz
 ) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    if (g_scene.session.active) return;
-    auto* o = g_scene.activeObject();
-    if (!o || o->locked) return;
-    AxisLock axis = static_cast<AxisLock>(std::clamp<int>(axisLock, 0, 6));
-    Vec3 d{dx, dy, dz};
-
-    if (g_scene.selectMode == SelectMode::Object) {
-        if (toolMode == 1) o->position += ops::applyAxisLock(d, axis);
-        else if (toolMode == 2) {
-            if (axis == AxisLock::X) o->rotationDeg.x += dx;
-            else if (axis == AxisLock::Z) o->rotationDeg.z += dx;
-            else o->rotationDeg.y += dx;
-        } else if (toolMode == 3) {
-            float f = std::max(0.05f, 1.0f + dx);
-            if (axis == AxisLock::X) o->scale.x = std::max(0.05f, o->scale.x * f);
-            else if (axis == AxisLock::Y) o->scale.y = std::max(0.05f, o->scale.y * f);
-            else if (axis == AxisLock::Z) o->scale.z = std::max(0.05f, o->scale.z * f);
-            else o->scale = {std::max(0.05f, o->scale.x * f), std::max(0.05f, o->scale.y * f), std::max(0.05f, o->scale.z * f)};
-        }
-        g_scene.markObjectAndDependentsDirty(o->id);
-        return;
+    if (g_scene.session.active || toolMode<1 || toolMode>3 || axisLock<0 || axisLock>6 ||
+        (toolMode==3 && dx<.05f)) return JNI_FALSE;
+    if (!g_scene.beginSession(static_cast<ModalOpType>(toolMode),static_cast<AxisLock>(axisLock))) return JNI_FALSE;
+    const auto& edit = g_scene.session;
+    Vec3 delta = edit.basisX*dx + edit.basisY*dy + edit.basisZ*dz;
+    if (!g_scene.updateTransformSession(delta,dx,dx,false,0,0)) {
+        g_scene.cancelSession();
+        return JNI_FALSE;
     }
-
-    Vec3 pivot = o->baseMesh.selectionCentroid(g_scene.selectMode);
-    if (toolMode == 1) ops::translateSelection(o->baseMesh, g_scene.selectMode, d, axis);
-    else if (toolMode == 2) {
-        Vec3 rotAxis = (axis == AxisLock::X) ? Vec3{1, 0, 0} : (axis == AxisLock::Z ? Vec3{0, 0, 1} : Vec3{0, 1, 0});
-        ops::rotateSelection(o->baseMesh, g_scene.selectMode, pivot, rotAxis, dx * kDegToRad);
-    } else if (toolMode == 3) {
-        float f = std::max(0.1f, 1.0f + dx);
-        ops::scaleSelection(o->baseMesh, g_scene.selectMode, pivot, {f, f, f}, axis);
-    }
-    g_scene.markObjectAndDependentsDirty(o->id);
+    checkpoint(g_scene.commitSession());
+    return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeExtrude(JNIEnv*, jobject, jfloat distance, jint axisLock, jint extrudeMode) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    if (g_scene.session.active) return JNI_FALSE;
-    auto* o = g_scene.activeObject();
-    if (!o || o->locked) return JNI_FALSE;
-    ops::OpResult r;
-    if (g_scene.selectMode == SelectMode::Edge) {
-        Vec3 dir = axisLock == 1 ? Vec3{distance, 0, 0} : (axisLock == 3 ? Vec3{0, 0, distance} : Vec3{0, distance, 0});
-        r = ops::extrudeEdges(o->baseMesh, dir);
-    } else if (g_scene.selectMode == SelectMode::Vertex) {
-        Vec3 dir = axisLock == 1 ? Vec3{distance, 0, 0} : (axisLock == 3 ? Vec3{0, 0, distance} : Vec3{0, distance, 0});
-        r = ops::extrudeVertices(o->baseMesh, dir);
-    } else {
-        r = ops::extrudeFaces(o->baseMesh, distance, static_cast<AxisLock>(std::clamp<int>(axisLock, 0, 6)),
-                              static_cast<ops::ExtrudeMode>(std::clamp<int>(extrudeMode, 0, 2)));
+    const AxisLock lock = static_cast<AxisLock>(std::clamp<int>(axisLock,0,6));
+    if (g_scene.session.active || !g_scene.beginSession(ModalOpType::Extrude,lock)) return JNI_FALSE;
+    if (!g_scene.updateModalOpSession(distance,0,extrudeMode,false,lock)) {
+        g_scene.cancelSession();
+        return JNI_FALSE;
     }
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Extrude"); }
-    return r.ok ? JNI_TRUE : JNI_FALSE;
+    checkpoint(g_scene.commitSession());
+    return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -885,11 +953,13 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeLoopCut(JNIEnv*, jobject, jflo
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     o->baseMesh.ensureTopology();
+    if (g_scene.selectMode != SelectMode::Edge || o->baseMesh.selectedEdges.empty()) return JNI_FALSE;
     uint32_t edgeIdx = 0;
-    if (!o->baseMesh.selectedEdges.empty()) {
+    {
         auto ek = *o->baseMesh.selectedEdges.begin();
         int idx = o->baseMesh.findEdgeIndex(ek.a, ek.b);
-        if (idx >= 0) edgeIdx = static_cast<uint32_t>(idx);
+        if (idx < 0) return JNI_FALSE;
+        edgeIdx = static_cast<uint32_t>(idx);
     }
     auto r = ops::loopCut(o->baseMesh, edgeIdx, slide, cuts);
     if (r.ok) {
@@ -1033,7 +1103,16 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeMergeVertices(JNIEnv*, jobject
     if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
-    auto r = ops::mergeSelectedVertices(o->baseMesh, weldDist);
+    if (g_scene.selectMode!=SelectMode::Vertex || o->baseMesh.selectedVertexCount()<2) return JNI_FALSE;
+    Mesh work = o->baseMesh;
+    Mat4 w = g_scene.worldMatrix(o->id), inv = w.inverse();
+    for (auto& v : work.vertices) v.pos = w.transformPoint(v.pos);
+    auto r = ops::mergeSelectedVertices(work, weldDist);
+    if (r.ok) {
+        for (auto& v : work.vertices) v.pos = inv.transformPoint(v.pos);
+        work.recomputeNormals();
+        o->baseMesh = std::move(work);
+    }
     if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Merge Vertices"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
@@ -1194,15 +1273,12 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRemoveModifier(JNIEnv*, jobjec
     }
 }
 
-JNIEXPORT void JNICALL
+JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeApplyModifier(JNIEnv*, jobject, jint modId) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    if (g_scene.session.active) return;
-    if (auto* o = g_scene.activeObject()) {
-        if (g_scene.applyModifier(o->id, static_cast<uint32_t>(modId))) {
-            checkpoint("Apply Modifier");
-        }
-    }
+    if (g_scene.session.active || !g_scene.applyModifier(g_scene.activeObjectId,modId)) return JNI_FALSE;
+    checkpoint("Apply Modifier");
+    return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
@@ -1269,16 +1345,19 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUpdateModifierParams(
 
 // --- Materials ---
 
-JNIEXPORT void JNICALL
+JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeAssignMaterial(JNIEnv*, jobject, jint materialIndex) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    if (g_scene.session.active) return;
     auto* o = g_scene.activeObject();
-    if (!o) return;
-    uint32_t idx = static_cast<uint32_t>(std::clamp<int>(materialIndex, 0, std::max(0, static_cast<int>(g_scene.materials.size()) - 1)));
-    ops::assignMaterialToSelectedFaces(o->baseMesh, idx);
+    if (!o || o->locked || g_scene.session.active || materialIndex<0 || size_t(materialIndex)>=g_scene.materials.size())
+        return JNI_FALSE;
+    if (g_scene.selectMode!=SelectMode::Object &&
+        (g_scene.selectMode!=SelectMode::Face || !o->baseMesh.selectedFaceCount())) return JNI_FALSE;
+    if (g_scene.selectMode==SelectMode::Object) o->baseMesh.clearSelection();
+    if (!ops::assignMaterialToSelectedFaces(o->baseMesh, materialIndex).ok) return JNI_FALSE;
     g_scene.markObjectAndDependentsDirty(o->id);
     checkpoint("Assign Material");
+    return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
@@ -1338,13 +1417,17 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
         else selCount = 1;
     }
 
+    bool failed = false;
+    for (const auto& obj : g_scene.objects)
+        if (obj.visible && g_scene.ensureEvaluated(obj.id).evaluationFailed) failed = true;
+    ss << "SCHEMA|1\n";
     ss << "HEADER|" << escapeField(g_scene.name) << "|" << g_scene.activeObjectId << "|"
        << static_cast<int>(g_scene.selectMode) << "|" << g_scene.totalTriangles() << "|"
        << g_scene.totalVertices() << "|" << (g_history.canUndo() ? 1 : 0) << "|"
        << (g_history.canRedo() ? 1 : 0) << "|" << escapeField(g_history.undoLabel()) << "|"
        << escapeField(g_history.redoLabel()) << "|" << (g_renderer.camera.orthographic ? 1 : 0) << "|"
        << static_cast<int>(g_scene.pivotMode) << "|" << static_cast<int>(g_scene.transformOrientation) << "|"
-       << selCount << "|" << g_revision << "|" << g_historyDiscarded << "\n";
+       << selCount << "|" << g_revision << "|" << g_historyDiscarded << "|" << failed << "\n";
 
     if (const auto* active = g_scene.activeObject()) {
         Mesh worldMesh;
@@ -1352,9 +1435,12 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
         worldMesh.append(evaluated, g_scene.worldMatrix(active->id), 0);
         worldMesh.evaluationFailed = evaluated.evaluationFailed;
         MeshDiagnostics d = worldMesh.diagnose();
+        auto bounds = worldMesh.bounds();
+        Vec3 size = bounds.valid() ? bounds.size() : Vec3{};
         ss << "DIAG|" << (d.watertight ? 1 : 0) << "|" << (d.manifold ? 1 : 0) << "|"
            << d.quadCount << "|" << d.ngonCount << "|" << d.boundaryEdgeCount << "|"
-           << d.surfaceArea << "|" << std::fabs(d.signedVolume) << "\n";
+           << d.surfaceArea << "|" << std::fabs(d.signedVolume) << "|"
+           << size.x << "|" << size.y << "|" << size.z << "\n";
     }
 
     for (const auto& o : g_scene.objects) {
@@ -1450,11 +1536,13 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeLoadProject(JNIEnv* env, jobje
     bool discarded = false;
     if (!io::loadProject(jstrToStd(env, path), loaded, &history, &discarded)) return JNI_FALSE;
     std::lock_guard<std::mutex> lk(g_mutex);
+    loaded.evaluationBudgetBytes = g_scene.evaluationBudgetBytes;
     g_scene = std::move(loaded);
     g_history = std::move(history);
     g_historyDiscarded = discarded;
     ++g_revision;
     g_renderer.camera = gl::CameraState{};
+    g_renderer.camera.aspect = float(g_renderer.width())/std::max(1,g_renderer.height());
     g_renderer.invalidateCache();
     return JNI_TRUE;
 }
@@ -1481,10 +1569,8 @@ JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeImportModel(JNIEnv* env, jobject, jstring path, jboolean append) {
     std::lock_guard<std::mutex> lk(g_mutex);
     if (g_scene.session.active) return JNI_FALSE;
-    Scene candidate = g_scene;
-    bool ok = io::importModel(jstrToStd(env, path), candidate, append);
+    bool ok = io::importModel(jstrToStd(env, path), g_scene, append);
     if (ok) {
-        g_scene = std::move(candidate);
         checkpoint("Import Model");
         g_renderer.invalidateCache();
         g_renderer.camera.frameBounds(g_scene.sceneBounds());

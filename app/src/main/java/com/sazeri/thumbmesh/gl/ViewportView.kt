@@ -4,6 +4,9 @@ import android.content.Context
 import android.opengl.GLSurfaceView
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import com.sazeri.thumbmesh.R
 import com.sazeri.thumbmesh.core.AxisLock
 import com.sazeri.thumbmesh.core.CameraBasis
 import com.sazeri.thumbmesh.core.GestureController
@@ -22,6 +25,8 @@ class ViewportView(
     private val onRadialMenu: (Boolean, Float, Float) -> Unit,
     private val onLoupeChanged: (Boolean, Float, Float) -> Unit,
     private val onBoxSelectRect: (Boolean, Float, Float, Float, Float) -> Unit,
+    private val onModalStart: () -> Unit,
+    private val onModalCancel: () -> Unit,
     private val onModalDrag: (Float, Float) -> Unit,
     private val onLiveValue: (String?) -> Unit,
     private val onToast: (String) -> Unit
@@ -34,16 +39,42 @@ class ViewportView(
     var snapSettings: SnapSettings = SnapSettings()
     var modalOpActive: Boolean = false
 
-    private val gesture = GestureController()
+    private val gesture = GestureController(touchSlopPx = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat())
+    private var pickRadius = 38f * resources.displayMetrics.density
+    private var holdX = 0f
+    private var holdY = 0f
+    private var sequence = 0L
+    private val fireHold = Runnable {
+        if (!modalOpActive) handleGesture(gesture.onMoveSingle(
+            holdX, holdY, android.os.SystemClock.uptimeMillis(), activeTool, selectMode, snapSettings.enabled
+        ))
+    }
     private var activeGizmoAxisOverride: Int = -1
     private var lastLiveReadout: String? = null
 
     init {
+        isFocusableInTouchMode = true
+        isClickable = true
+        contentDescription = context.getString(R.string.viewport)
         setEGLContextClientVersion(3)
         preserveEGLContextOnPause = true
         setRenderer(object : Renderer {
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-                NativeEngine.nativeInitGL()
+                if (!NativeEngine.nativeInitGL()) {
+                    post {
+                        android.app.AlertDialog.Builder(context)
+                            .setTitle("Viewport unavailable")
+                            .setMessage("OpenGL could not initialize. Your project is still available. Retry or return to the gallery.")
+                            .setPositiveButton("Retry") { _, _ ->
+                                queueEvent {
+                                    if (NativeEngine.nativeInitGL()) requestRender()
+                                    else post { onToast("OpenGL initialization failed") }
+                                }
+                            }
+                            .setNegativeButton("Dismiss", null).show()
+                    }
+                    return
+                }
                 val basis = NativeEngine.getCameraBasis()
                 post {
                     onCameraChanged(basis)
@@ -68,7 +99,28 @@ class ViewportView(
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
+    // One queued preview per drag. A queued commit/cancel closes the batch
+    // before a new edit can replace it, preserving FIFO order.
+    private class Batch(@Volatile var block: () -> Unit)
+    private val pending = java.util.concurrent.atomic.AtomicReference<Batch?>(null)
+
+    fun preview(block: () -> Unit) = synchronized(pending) {
+        val previous = pending.get()
+        if (previous != null) { previous.block = block; return }
+        val batch = Batch(block)
+        pending.set(batch)
+        queueEvent {
+            val run = synchronized(pending) {
+                pending.compareAndSet(batch, null)
+                batch.block
+            }
+            run()
+            requestRender()
+        }
+    }
+
     fun runOnGLAndRender(refreshSummary: Boolean = true, block: () -> Unit) {
+        pending.set(null)
         queueEvent {
             block()
             val basis = NativeEngine.getCameraBasis()
@@ -93,10 +145,67 @@ class ViewportView(
         onLoupeChanged(show, centerX, centerY)
     }
 
+    private fun step(delta: Int) {
+        runOnGLAndRender {
+            val index = NativeEngine.nativeStepSelection(delta)
+            if (index >= 0) post { announceForAccessibility(context.getString(R.string.element_index, selectMode.name, index + 1)) }
+        }
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        step(1)
+        return true
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+        return when (action) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> { step(1); true }
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> { step(-1); true }
+            else -> super.performAccessibilityAction(action, arguments)
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        when {
+            keyCode == KeyEvent.KEYCODE_ESCAPE -> if (modalOpActive) onModalCancel() else handleGesture(GestureController.Output.CancelTransform)
+            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> performClick()
+            keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> step(-1)
+            event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_Z ->
+                handleGesture(if (event.isShiftPressed) GestureController.Output.RedoTap else GestureController.Output.UndoTap)
+            event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_A -> runOnGLAndRender { NativeEngine.nativeSelectAll() }
+            keyCode == KeyEvent.KEYCODE_F -> runOnGLAndRender(false) { NativeEngine.nativeFrameActive() }
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        return true
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked != MotionEvent.ACTION_SCROLL) return super.onGenericMotionEvent(event)
+        val factor = kotlin.math.exp(event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 0.12f)
+        runOnGLAndRender(false) { NativeEngine.nativeZoom(factor) }
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
         when (action) {
             MotionEvent.ACTION_DOWN -> {
+                requestFocus()
+                sequence++
+                pickRadius = (when (event.getToolType(0)) {
+                    MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_MOUSE -> 8f
+                    else -> 38f
+                }) * resources.displayMetrics.density
+                holdX = event.x
+                holdY = event.y
+                if (modalOpActive) onModalStart() else postDelayed(fireHold, gesture.longPressMs)
                 lastLiveReadout = null
                 gesture.onDown(event.x, event.y, event.eventTime, event.pointerCount)
                 if (activeTool.isTransform && !modalOpActive) {
@@ -122,6 +231,8 @@ class ViewportView(
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
+                removeCallbacks(fireHold)
+                onBoxSelectRect(false, 0f, 0f, 0f, 0f)
                 if (event.pointerCount >= 2) {
                     val out = gesture.onPointerDown(
                         event.getX(0), event.getY(0),
@@ -141,6 +252,8 @@ class ViewportView(
             }
 
             MotionEvent.ACTION_MOVE -> {
+                holdX = event.x
+                holdY = event.y
                 if (event.pointerCount >= 2) {
                     handleGesture(
                         gesture.onMoveTwo(
@@ -159,8 +272,22 @@ class ViewportView(
                 }
             }
 
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                handleGesture(gesture.onUp(event.x, event.y, event.eventTime, selectMode))
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(fireHold)
+                gesture.cancel()
+                updateNativeLoupe(false, 0f, 0f)
+                onRadialMenu(false, 0f, 0f)
+                onBoxSelectRect(false, 0f, 0f, 0f, 0f)
+                if (modalOpActive) onModalCancel() else handleGesture(GestureController.Output.CancelTransform)
+            }
+            MotionEvent.ACTION_UP -> {
+                removeCallbacks(fireHold)
+                if (event.x != holdX || event.y != holdY) {
+                    handleGesture(gesture.onMoveSingle(event.x, event.y, event.eventTime, activeTool, selectMode,
+                        snapSettings.enabled, modalOpActive = modalOpActive))
+                }
+                val result = gesture.onUp(event.x, event.y, event.eventTime, selectMode)
+                if (!modalOpActive) handleGesture(result)
             }
         }
         return true
@@ -194,18 +321,22 @@ class ViewportView(
                 val fallbackAxis = axisLock.code
                 queueEvent {
                     val ax = if (activeGizmoAxisOverride >= 0) activeGizmoAxisOverride else fallbackAxis
-                    NativeEngine.nativeBeginSession(toolCode, ax)
+                    if (NativeEngine.nativeBeginSession(toolCode, ax)) {
+                        NativeEngine.nativeUpdateScreenTransform(output.totalDx, output.totalDy, ax)
+                    } else post { onToast("Select editable geometry first") }
                     requestRender()
                 }
             }
 
             is GestureController.Output.TransformDrag -> {
+                val token = sequence
                 val fallbackAxis = axisLock.code
                 queueEvent {
                     val ax = if (activeGizmoAxisOverride >= 0) activeGizmoAxisOverride else fallbackAxis
                     val readout = NativeEngine.nativeUpdateScreenTransform(output.totalDx, output.totalDy, ax)
                     requestRender()
                     post {
+                        if (token != sequence) return@post
                         if (snapSettings.enabled && readout.isNotEmpty() && readout != lastLiveReadout) {
                             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         }
@@ -216,7 +347,7 @@ class ViewportView(
             }
 
             is GestureController.Output.ModalDrag -> {
-                onModalDrag(output.dx, output.dy)
+                onModalDrag(output.totalDx, output.totalDy)
             }
 
             is GestureController.Output.BoxSelectUpdate -> {
@@ -239,7 +370,19 @@ class ViewportView(
                 }
             }
 
+            GestureController.Output.CancelTransform -> {
+                sequence++
+                onLiveValue(null)
+                queueEvent {
+                    activeGizmoAxisOverride = -1
+                    NativeEngine.nativeCancelSession()
+                    NativeEngine.nativeSetAxisGuide(axisLock.code)
+                    requestRender()
+                    post { onStateChanged() }
+                }
+            }
             GestureController.Output.CommitTransform -> {
+                sequence++
                 onLiveValue(null)
                 val restoreAxis = axisLock.code
                 queueEvent {
@@ -253,7 +396,7 @@ class ViewportView(
 
             is GestureController.Output.PickTap -> {
                 updateNativeLoupe(false, 0f, 0f)
-                val thumbRadius = 38f * resources.displayMetrics.density
+                val thumbRadius = pickRadius
                 val act = if (output.additive) SelectAction.Toggle.code else selectAction.code
                 queueEvent {
                     val hit = NativeEngine.nativePickAt(output.x, output.y, act, thumbRadius)
@@ -323,7 +466,9 @@ class ViewportView(
     }
 
     override fun onDetachedFromWindow() {
-        queueEvent { NativeEngine.nativeReleaseGL() }
+        removeCallbacks(fireHold)
+        gesture.cancel()
+        queueEvent { NativeEngine.nativeCancelSession(); NativeEngine.nativeReleaseGL() }
         super.onDetachedFromWindow()
     }
 }

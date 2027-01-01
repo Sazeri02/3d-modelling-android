@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -93,13 +94,12 @@ fun BottomToolDock(
     ) {
         // Row 1: Selection modes + Multi-Select action + Axis lock + Orientation + Frame
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier
-                    .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
                     .background(StudioColors.BgDeep)
                     .padding(3.dp),
@@ -109,7 +109,7 @@ fun BottomToolDock(
                     val selected = mode == selectMode
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(RoundedCornerShape(9.dp))
                             .background(if (selected) StudioColors.AccentCyan else Color.Transparent)
                             .clickable { onSelectMode(mode) }
@@ -117,7 +117,7 @@ fun BottomToolDock(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = mode.label,
+                            text = mode.label, maxLines = 1,
                             color = if (selected) StudioColors.BgDeep else StudioColors.TextMuted,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -135,6 +135,7 @@ fun BottomToolDock(
             }
             Box(
                 modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceElevated)
                     .border(1.dp, actColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
@@ -153,6 +154,7 @@ fun BottomToolDock(
             }
             Box(
                 modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceElevated)
                     .border(1.dp, axisColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
@@ -165,6 +167,7 @@ fun BottomToolDock(
 
             Box(
                 modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceElevated)
                     .clickable(onClick = onCycleOrientation)
@@ -176,7 +179,8 @@ fun BottomToolDock(
 
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(48.dp)
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceElevated)
                     .clickable(onClick = onFrameActive),
@@ -199,9 +203,9 @@ fun BottomToolDock(
             DockButton("Move", Icons.Rounded.OpenWith, activeTool == ToolMode.Move, StudioColors.AccentAmber) { onToolSelected(ToolMode.Move) }
             DockButton("Rotate", Icons.AutoMirrored.Rounded.RotateRight, activeTool == ToolMode.Rotate, StudioColors.AccentAmber) { onToolSelected(ToolMode.Rotate) }
             DockButton("Scale", Icons.Rounded.ZoomOutMap, activeTool == ToolMode.Scale, StudioColors.AccentAmber) { onToolSelected(ToolMode.Scale) }
-            DockButton("Extrude", Icons.Rounded.UnfoldMore, false, StudioColors.AccentCyan, onExtrude)
-            DockButton("Inset", Icons.Rounded.SelectAll, false, StudioColors.AccentGreen, onInset)
-            DockButton("Bevel", Icons.Rounded.RoundedCorner, false, StudioColors.AccentAmber, onBevel)
+            if (selectMode == SelectMode.Edge || selectMode == SelectMode.Face) DockButton("Extrude", Icons.Rounded.UnfoldMore, false, StudioColors.AccentCyan, onExtrude)
+            if (selectMode == SelectMode.Face) DockButton("Inset", Icons.Rounded.SelectAll, false, StudioColors.AccentGreen, onInset)
+            if (selectMode != SelectMode.Object) DockButton("Bevel", Icons.Rounded.RoundedCorner, false, StudioColors.AccentAmber, onBevel)
             DockButton("Loop", Icons.Rounded.ContentCut, false, StudioColors.AccentCyan, onLoopCut)
             DockButton("Tools", Icons.Rounded.Build, toolsOpen, Color(0xFFA78BFA), onToggleMeshTools)
 
@@ -235,7 +239,7 @@ private fun DockButton(
 
     Column(
         modifier = Modifier
-            .size(width = 56.dp, height = 52.dp)
+            .sizeIn(minWidth = 56.dp, minHeight = 52.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .border(1.5.dp, border, RoundedCornerShape(14.dp))
@@ -244,6 +248,6 @@ private fun DockButton(
         verticalArrangement = Arrangement.Center
     ) {
         Icon(icon, contentDescription = label, tint = iconColor, modifier = Modifier.size(19.dp))
-        Text(label, color = if (active) tint else StudioColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+        Text(label, maxLines = 1, color = if (active) tint else StudioColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
     }
 }

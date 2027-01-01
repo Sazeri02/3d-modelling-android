@@ -19,7 +19,7 @@ class GestureController(
         data object None : Output()
         data class Orbit(val dx: Float, val dy: Float) : Output()
         data class PanZoom(val panDx: Float, val panDy: Float, val zoomFactor: Float) : Output()
-        data class BeginTransform(val x: Float, val y: Float) : Output()
+        data class BeginTransform(val x: Float, val y: Float, val totalDx: Float, val totalDy: Float) : Output()
         data class TransformDrag(
             val dx: Float,
             val dy: Float,
@@ -35,6 +35,7 @@ class GestureController(
         data class ShowRadialMenu(val x: Float, val y: Float) : Output()
         data class ShowLoupe(val x: Float, val y: Float) : Output()
         data object HideLoupe : Output()
+        data object CancelTransform : Output()
         data object CommitTransform : Output()
         data object UndoTap : Output()
         data object RedoTap : Output()
@@ -49,6 +50,9 @@ class GestureController(
     private var lastTwoDist = 0f
     private var lastTwoMidX = 0f
     private var lastTwoMidY = 0f
+    private var initialMidX = 0f
+    private var initialMidY = 0f
+    private var initialDistance = 0f
     private var moved = false
     private var longPressFired = false
     private var transforming = false
@@ -93,9 +97,13 @@ class GestureController(
         lastTwoMidX = (p0x + p1x) * 0.5f
         lastTwoMidY = (p0y + p1y) * 0.5f
         lastTwoDist = hypot(p1x - p0x, p1y - p0y).coerceAtLeast(1f)
+        initialMidX = lastTwoMidX
+        initialMidY = lastTwoMidY
+        initialDistance = lastTwoDist
+        longPressFired = false
         if (transforming) {
             transforming = false
-            return Output.CommitTransform
+            return Output.CancelTransform
         }
         return Output.HideLoupe
     }
@@ -135,7 +143,7 @@ class GestureController(
         val totalDist = hypot(totalDx, totalDy)
 
         var justStartedTransform = false
-        if (!moved && totalDist > touchSlopPx) {
+        if (!moved && !longPressFired && totalDist > touchSlopPx) {
             moved = true
             if (modalOpActive) {
                 modalDragging = true
@@ -175,7 +183,7 @@ class GestureController(
         }
 
         if (justStartedTransform) {
-            return Output.BeginTransform(pointerDownX, pointerDownY)
+            return Output.BeginTransform(pointerDownX, pointerDownY, totalDx, totalDy)
         }
 
         return if (transforming && activeTool.isTransform) {
@@ -194,7 +202,7 @@ class GestureController(
         val dist = hypot(p1x - p0x, p1y - p0y).coerceAtLeast(1f)
         val panDx = midX - lastTwoMidX
         val panDy = midY - lastTwoMidY
-        if (hypot(panDx, panDy) > 3f || kotlin.math.abs(dist - lastTwoDist) > 4f) {
+        if (hypot(midX - initialMidX, midY - initialMidY) > 3f || kotlin.math.abs(dist - initialDistance) > 4f) {
             moved = true
         }
         val zoomFactor = (dist / lastTwoDist.coerceAtLeast(1f)).coerceIn(0.6f, 1.6f)
@@ -202,6 +210,17 @@ class GestureController(
         lastTwoMidY = midY
         lastTwoDist = dist
         return Output.PanZoom(panDx, panDy, zoomFactor)
+    }
+
+    fun cancel() {
+        moved = false
+        longPressFired = false
+        transforming = false
+        boxSelecting = false
+        modalDragging = false
+        multiTouchSession = false
+        maxPointerCount = 0
+        lastTapTimeMs = 0L
     }
 
     fun onUp(x: Float, y: Float, timeMs: Long, selectMode: SelectMode): Output {
@@ -250,6 +269,10 @@ class GestureController(
             return Output.CommitTransform
         }
 
+        if (!wasMoved && count == 1 && elapsed >= longPressMs) {
+            return if (selectMode == SelectMode.Vertex || selectMode == SelectMode.Edge)
+                Output.PickTap(x, y, false) else Output.ShowRadialMenu(x, y)
+        }
         if (!wasMoved && count == 1 && elapsed < longPressMs) {
             val isDoubleTap = (timeMs - lastTapTimeMs) <= doubleTapWindowMs &&
                 hypot(x - lastTapX, y - lastTapY) < touchSlopPx * 2.5f
@@ -266,6 +289,20 @@ class GestureController(
     }
 
     companion object {
+        fun modalValue(start: ModalOpState, dx: Float, snap: SnapSettings): Float {
+            val value = start.primary
+            return when (start.kind) {
+                ModalOpKind.Extrude -> {
+                    val raw = value + dx * 0.005f
+                    (if (snap.enabled) snapScalar(raw, snap.gridStep) else raw).coerceIn(-3f, 3f)
+                }
+                ModalOpKind.Inset -> (value + dx * 0.0025f).coerceIn(0.02f, 0.90f)
+                ModalOpKind.Bevel -> (value + dx * 0.0012f).coerceIn(0.005f, 0.40f)
+                ModalOpKind.LoopCut -> (value + dx * 0.002f).coerceIn(0.05f, 0.95f)
+                ModalOpKind.Poke -> (value + dx * 0.004f).coerceIn(-2f, 2f)
+            }
+        }
+
         fun snapScalar(value: Float, step: Float): Float {
             if (step <= 1e-5f) return value
             return round(value / step) * step

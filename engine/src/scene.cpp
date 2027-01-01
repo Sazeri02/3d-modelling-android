@@ -454,6 +454,23 @@ bool Scene::reorderModifier(uint32_t objectId, uint32_t modId, int deltaIndex) {
     return true;
 }
 
+// Estimate the next stage using the actual previous output. The multiplier
+// includes CPU topology, derived adjacency, split vertices and upload buffers.
+static bool fitsBudget(const Mesh& mesh, const Modifier& mod, size_t budget) {
+    size_t factor = 1;
+    switch (mod.type) {
+        case ModifierType::Mirror: factor = 1u << (mod.mirrorX + mod.mirrorY + mod.mirrorZ); break;
+        case ModifierType::Array: factor = std::clamp(mod.arrayCount,1,64); break;
+        case ModifierType::Subdivision: factor = 1u << (2*std::clamp(mod.subdivLevels,1,3)); break;
+        case ModifierType::Bevel: factor = 3 + 3*std::clamp(mod.bevelSegments,1,6); break;
+        case ModifierType::Solidify: factor = 8; break;
+        case ModifierType::Wireframe: factor = 12; break;
+        case ModifierType::Boolean: factor = 4; break;
+        default: break;
+    }
+    return mesh.triangleCount() <= budget/(768u*factor);
+}
+
 bool Scene::applyModifier(uint32_t objectId, uint32_t modId) {
     SceneObject* obj = findObject(objectId);
     if (!obj || obj->locked) return false;
@@ -468,7 +485,7 @@ bool Scene::applyModifier(uint32_t objectId, uint32_t modId) {
     std::unordered_set<uint32_t> evalStack{objectId};
     for (size_t i = 0; i <= applyIdx; ++i) {
         const auto& mod = obj->modifiers[i];
-        if (!mod.enabled) return false;
+        if (!mod.enabled || !fitsBudget(current, mod, evaluationBudgetBytes)) return false;
         Mesh targetLocal;
         const Mesh* targetPtr = nullptr;
         if (mod.type == ModifierType::Boolean && mod.booleanTargetObjectId != 0 && mod.booleanTargetObjectId != objectId) {
@@ -540,6 +557,10 @@ const Mesh& Scene::ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uin
 
     for (const auto& mod : obj->modifiers) {
         if (!mod.enabled) continue;
+        if (!fitsBudget(current, mod, evaluationBudgetBytes)) {
+            current.evaluationFailed = true;
+            break;
+        }
         if (mod.type == ModifierType::Boolean && !validBooleanTarget(objectId, mod.booleanTargetObjectId)) {
             current.evaluationFailed = true;
             break;
@@ -790,8 +811,8 @@ bool Scene::updateTransformSession(
     } else if (session.opType == ModalOpType::Rotate) {
         float deg = snapEnabled ? snapAngleDeg(totalAngleDeg, angleStepDeg) : totalAngleDeg;
         session.primaryValue = deg;
-        Vec3 axis = session.axisLock == AxisLock::X ? session.basisX :
-                    session.axisLock == AxisLock::Z ? session.basisZ : session.basisY;
+        Vec3 axis = session.axisLock == AxisLock::X || session.axisLock == AxisLock::YZ ? session.basisX :
+                    session.axisLock == AxisLock::Z || session.axisLock == AxisLock::XY ? session.basisZ : session.basisY;
         delta = Mat4::fromQuat(Quat::fromAxisAngle(axis, deg*kDegToRad));
     } else if (session.opType == ModalOpType::Scale) {
         float factor = std::max(0.05f, snapEnabled ? snapScalar(totalScaleFactor, 0.05f) : totalScaleFactor);

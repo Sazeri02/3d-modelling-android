@@ -23,7 +23,7 @@ class ProjectRepository(private val context: Context) {
                 require(stream.readInt() == 0x544d5348)
                 if (word() == 3) {
                     word()
-                    require(stream.readInt() == 0x544d5348 && word() == 2)
+                    require(stream.readInt() == 0x544d5348 && word() in listOf(2, 4))
                 }
                 val length = word()
                 require(length in 0..65536)
@@ -63,13 +63,18 @@ class ProjectRepository(private val context: Context) {
         if (!file.isFile) return true
         return runCatching {
             backup.mkdirs()
-            // A hard link pins the previous inode across atomic rename without copying its contents.
-            val link = File(backup, file.name + ".next")
-            java.nio.file.Files.deleteIfExists(link.toPath())
-            java.nio.file.Files.createLink(link.toPath(), file.toPath())
-            java.nio.file.Files.move(link.toPath(), File(backup, file.name).toPath(),
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            true
+            // Some Android filesystems disallow hard links. Sync the previous
+            // generation before atomically replacing its backup on the same volume.
+            val temp = File.createTempFile("backup_", ".tmp", backup)
+            try {
+                temp.outputStream().use { output ->
+                    file.inputStream().use { input -> check(input.copyTo(output) == file.length()) }
+                    output.fd.sync()
+                }
+                temp.renameTo(File(backup, file.name))
+            } finally {
+                temp.delete()
+            }
         }.getOrDefault(false)
     }
 
@@ -81,7 +86,10 @@ class ProjectRepository(private val context: Context) {
 
     fun loadProject(fileName: String): Boolean = synchronized(documents) {
         val file = projectFile(fileName)
-        if (!file.isFile || !NativeEngine.nativeLoadProject(file.absolutePath)) return false
+        if (!file.isFile || !NativeEngine.nativeLoadProject(file.absolutePath)) {
+            if (activeFile == fileName) activeFile = null
+            return false
+        }
         activeOwner = owner
         activeFile = fileName
         true
@@ -119,9 +127,10 @@ class ProjectRepository(private val context: Context) {
         if (!from.isFile || to.exists()) return false
         val old = File(from.path + ".hist")
         val new = File(to.path + ".hist")
-        if (old.exists() && (new.exists() || !old.renameTo(new))) return false
+        val movedSidecar = old.exists()
+        if (movedSidecar && (new.exists() || !old.renameTo(new))) return false
         if (from.renameTo(to)) return true
-        if (new.exists()) new.renameTo(old)
+        if (movedSidecar) new.renameTo(old)
         return false
     }
 
@@ -139,34 +148,73 @@ class ProjectRepository(private val context: Context) {
         movePair(file, projectFile(file.name))
     }
 
-    /**
-     * Resolves real display filename from SAF content:// URIs and copies to a safe cache file
-     * preserving extension so the native magic-byte + extension importer works reliably.
-     */
-    fun stageImportUri(uri: Uri): File? {
-        var displayName: String? = null
-        runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) displayName = c.getString(0)
+    private fun displayName(uri: Uri): String =
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            ?: uri.lastPathSegment?.substringAfterLast('/') ?: "model.glb"
+
+    /** One private staging directory per selection, with the original sibling names. */
+    fun importSelection(fileName: String, uris: List<Uri>): Boolean {
+        val folder = File(context.cacheDir, java.util.UUID.randomUUID().toString())
+        if (!folder.mkdir()) return false
+        return try {
+            val staged = uris.map { uri ->
+                val name = displayName(uri)
+                require(name.isNotBlank() && name == File(name).name && name !in listOf(".", ".."))
+                val file = File(folder, name)
+                require(file.createNewFile())
+                context.contentResolver.openInputStream(uri)!!.use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+                file
             }
+            val model = staged.singleOrNull { it.extension.lowercase() in setOf("obj","glb","gltf","stl") }
+            model != null && importInto(fileName, model)
+        } catch (e: Exception) {
+            false
+        } finally {
+            folder.deleteRecursively()
         }
-        val rawName = displayName ?: uri.lastPathSegment ?: "import_model.glb"
-        val suffix = rawName.substringAfterLast('.', "").lowercase()
-        if (suffix !in setOf("obj", "stl", "glb", "gltf", "tmesh")) return null
-        val target = runCatching { File.createTempFile("import_", ".$suffix", context.cacheDir) }.getOrNull() ?: return null
-        return runCatching {
+    }
+
+    /** Gallery actions operate on a saved file, independent of the active editor. */
+    fun writeBackup(fileName: String, target: Uri): Boolean = synchronized(documents) {
+        runCatching {
+            val file = projectFile(fileName)
+            val bundle = File.createTempFile("portable_", ".tmesh", context.cacheDir)
+            try {
+                val title = meta(file)?.title ?: return false
+                if (!NativeEngine.nativeCopyDocument(file.path, bundle.path, title)) return false
+                context.contentResolver.openOutputStream(target, "wt")?.use { output ->
+                    bundle.inputStream().use { input -> input.copyTo(output) == bundle.length() }
+                } == true
+            } finally {
+                bundle.delete()
+            }
+        }.getOrDefault(false)
+    }
+
+    fun restoreBackup(uri: Uri): ProjectMeta? = synchronized(documents) {
+        val source = File.createTempFile("portable_", ".tmesh", context.cacheDir)
+        try {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { out -> input.copyTo(out) }
+                source.outputStream().use { output -> input.copyTo(output) }
             } ?: return null
-            if (target.exists() && target.length() > 0L) target else null
-        }.getOrNull()
+            val title = meta(source)?.title ?: return null
+            val copy = projectFile(createNewFileName(title))
+            if (NativeEngine.nativeCopyDocument(source.path, copy.path, title)) meta(copy) else null
+        } catch (e: Exception) {
+            null
+        } finally {
+            source.delete()
+        }
     }
 
     data class ExportResult(val file: File, val ext: String, val safeBaseName: String)
 
     /** Performs CPU/native 3D serialization to app cache; safe to call on Dispatchers.IO. */
     fun exportToFile(title: String, format: String): ExportResult? {
-        val safe = sanitizeFileName(title).removeSuffix(".tmesh").ifBlank { "thumbmesh_model" }
+        val safe = sanitizeFileName(title).removeSuffix(".tmesh").ifBlank { "thumbmesh_model" } + "_" + java.util.UUID.randomUUID().toString().take(8)
         val ext = when {
             format.equals("obj", true) -> "obj"
             format.equals("stl", true) -> "stl"

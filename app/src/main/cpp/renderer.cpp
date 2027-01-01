@@ -26,7 +26,7 @@ tmesh::Vec3 CameraState::forward() const {
 }
 
 tmesh::Vec3 CameraState::right() const {
-    return forward().cross({0.0f, 1.0f, 0.0f}).normalized({1.0f, 0.0f, 0.0f});
+    return {std::cos(yawRad), 0.f, -std::sin(yawRad)};
 }
 
 tmesh::Vec3 CameraState::up() const {
@@ -42,7 +42,7 @@ float CameraState::worldUnitsPerPixel(float viewportHeight) const {
 }
 
 tmesh::Mat4 CameraState::viewMatrix() const {
-    return tmesh::Mat4::lookAt(eye(), target, {0.0f, 1.0f, 0.0f});
+    return tmesh::Mat4::lookAt(eye(), target, up());
 }
 
 tmesh::Mat4 CameraState::projMatrix(float width, float height) const {
@@ -50,9 +50,9 @@ tmesh::Mat4 CameraState::projMatrix(float width, float height) const {
     if (orthographic) {
         float hh = orthoHalfHeight();
         float hw = hh * aspect;
-        return tmesh::Mat4::ortho(-hw, hw, -hh, hh, -120.0f, 240.0f);
+        return tmesh::Mat4::ortho(-hw, hw, -hh, hh, -distance*4, distance*8);
     }
-    return tmesh::Mat4::perspective(fovDeg * tmesh::kDegToRad, aspect, 0.04f, 240.0f);
+    return tmesh::Mat4::perspective(fovDeg * tmesh::kDegToRad, aspect, distance*0.002f, distance*100.f);
 }
 
 tmesh::Mat4 CameraState::viewProjMatrix(float width, float height) const {
@@ -74,14 +74,17 @@ void CameraState::pan(float dxPx, float dyPx, float viewportHeight) {
 void CameraState::zoom(float scale) {
     if (scale <= 1e-4f) return;
     animating = false;
-    distance = std::clamp(distance / scale, 0.35f, 80.0f);
+    distance = std::clamp(distance / scale, 0.0001f, 1e6f);
 }
 
 void CameraState::frameBounds(const tmesh::AABB& box) {
     if (!box.valid()) return;
     animGoalTarget = box.center();
-    float radius = std::max(0.45f, box.size().length() * 0.5f);
-    animGoalDist = std::clamp(radius * 2.65f, 1.0f, 50.0f);
+    const float radius = std::max(1e-4f, box.size().length()*0.5f);
+    // Leave room for the top and bottom toolbars as well as the side gutters.
+    const float halfAngle = std::atan(std::min(0.58f, aspect*0.88f) *
+                                      std::tan(fovDeg*0.5f*tmesh::kDegToRad));
+    animGoalDist = radius / (orthographic ? std::tan(halfAngle) : std::sin(halfAngle));
     animGoalYaw = yawRad;
     animGoalPitch = pitchRad;
     animating = true;
@@ -94,10 +97,10 @@ void CameraState::setPreset(int preset, bool animate) {
         case 0: gy = 0.62f; gp = 0.42f; break;
         case 1: gy = 0.0f; gp = 0.0f; break;
         case 2: gy = tmesh::kHalfPi; gp = 0.0f; break;
-        case 3: gy = 0.0f; gp = 1.535f; break;
+        case 3: gy = 0.0f; gp = tmesh::kHalfPi; break;
         case 4: gy = tmesh::kPi; gp = 0.0f; break;
         case 5: gy = -tmesh::kHalfPi; gp = 0.0f; break;
-        case 6: gy = 0.0f; gp = -1.535f; break;
+        case 6: gy = 0.0f; gp = -tmesh::kHalfPi; break;
         default: break;
     }
     if (!animate) {
@@ -118,7 +121,7 @@ void CameraState::setPreset(int preset, bool animate) {
 
 bool CameraState::stepAnimation(float dtSec) {
     if (!animating) return false;
-    float alpha = 1.0f - std::exp(-14.0f * std::clamp(dtSec, 0.004f, 0.05f));
+    float alpha = 1.0f - std::exp(-14.0f * std::clamp(dtSec, 0.f, 0.25f));
     target = tmesh::lerp(target, animGoalTarget, alpha);
     yawRad += (animGoalYaw - yawRad) * alpha;
     pitchRad += (animGoalPitch - pitchRad) * alpha;
@@ -190,6 +193,7 @@ in vec3 vFar;
 uniform mat4 uVP;
 uniform vec3 uEyePos;
 uniform int uOrtho;
+uniform float uGridStep;
 out vec4 fragColor;
 
 float gridLine(vec2 coord, float scale, float lineWidth) {
@@ -223,9 +227,9 @@ void main() {
     float totalFade = fade * ((uOrtho == 1) ? 1.0 : angleFade);
     if (totalFade < 0.005) discard;
 
-    float subGrid   = gridLine(worldPos.xz, 0.25, 1.0) * smoothstep(14.0, 2.0, dist);
-    float unitGrid  = gridLine(worldPos.xz, 1.0,  1.15);
-    float majorGrid = gridLine(worldPos.xz, 4.0,  1.4);
+    float subGrid   = gridLine(worldPos.xz, uGridStep, 1.0) * (1.0 - smoothstep(2.0, 14.0, dist));
+    float unitGrid  = gridLine(worldPos.xz, 4.0*uGridStep, 1.15);
+    float majorGrid = gridLine(worldPos.xz, 16.0*uGridStep, 1.4);
 
     vec3 col = vec3(0.55, 0.62, 0.72);
     float alpha = max(max(subGrid * 0.11, unitGrid * 0.22), majorGrid * 0.36);
@@ -488,7 +492,7 @@ void main() {
     vec2 p = gl_PointCoord - vec2(0.5);
     float d = length(p);
     if (d > 0.5) discard;
-    float edge = smoothstep(0.5, 0.34, d);
+    float edge = 1.0 - smoothstep(0.34, 0.5, d);
     // Crisp dark rim around vertex dot for high contrast over any material
     float rim = smoothstep(0.32, 0.44, d);
     vec3 col = mix(vColor.rgb, vec3(0.05, 0.08, 0.12), rim * 0.65);
@@ -564,16 +568,20 @@ uint64_t hashMix(uint64_t h, uint64_t v) {
     return h;
 }
 
-uint64_t computeMaterialsHash(const tmesh::Scene& scene) {
-    uint64_t h = scene.materials.size();
-    for (const auto& m : scene.materials) {
+uint64_t computeMaterialsHash(const tmesh::Scene& scene, const std::vector<uint32_t>& indices) {
+    uint64_t h = 0;
+    for (uint32_t i : indices) {
+        if (i>=scene.materials.size()) continue;
+        const auto& m = scene.materials[i];
         auto fBits = [](float f) -> uint64_t { uint32_t u = 0; std::memcpy(&u, &f, 4); return u; };
         h = hashMix(h, fBits(m.baseColor.x));
         h = hashMix(h, fBits(m.baseColor.y));
         h = hashMix(h, fBits(m.baseColor.z));
         h = hashMix(h, fBits(m.metallic));
         h = hashMix(h, fBits(m.roughness));
-        h = hashMix(h, fBits(m.emissive.x + m.emissive.y + m.emissive.z));
+        h = hashMix(h, fBits(m.emissive.x));
+        h = hashMix(h, fBits(m.emissive.y));
+        h = hashMix(h, fBits(m.emissive.z));
     }
     return h;
 }
@@ -602,6 +610,7 @@ void Renderer::destroyCachedObject(CachedObjectGL& c) {
 }
 
 bool Renderer::init() {
+    initialized_ = false;
     // On EGL context recreation (Android resume), old GL names belong to destroyed context -> reset cleanly
     bgProgram_ = gridProgram_ = surfaceProgram_ = lineProgram_ = pointProgram_ = 0;
     quadVao_ = quadVbo_ = lineVao_ = lineVbo_ = ptVao_ = ptVbo_ = 0;
@@ -669,6 +678,7 @@ void Renderer::invalidateCache() {
 void Renderer::resize(int width, int height) {
     width_ = std::max(1, width);
     height_ = std::max(1, height);
+    camera.aspect = float(width_)/height_;
     glViewport(0, 0, width_, height_);
 }
 
@@ -690,6 +700,7 @@ bool Renderer::compilePrograms() {
     uGridVP_ = glGetUniformLocation(gridProgram_, "uVP");
     uGridVPInv_ = glGetUniformLocation(gridProgram_, "uVPInv");
     uGridEyePos_ = glGetUniformLocation(gridProgram_, "uEyePos");
+    uGridStep_ = glGetUniformLocation(gridProgram_, "uGridStep");
     uGridOrtho_ = glGetUniformLocation(gridProgram_, "uOrtho");
 
     uSurfVP_ = glGetUniformLocation(surfaceProgram_, "uVP");
@@ -734,7 +745,7 @@ void Renderer::pruneObjectCache(const tmesh::Scene& scene) {
 
 void Renderer::syncObjectCache(const tmesh::Scene& scene) {
     pruneObjectCache(scene);
-    uint64_t matHash = computeMaterialsHash(scene);
+
 
     for (const auto& obj : scene.objects) {
         if (!obj.visible) continue;
@@ -743,13 +754,11 @@ void Renderer::syncObjectCache(const tmesh::Scene& scene) {
 
         uint64_t vHash = hashMix(obj.evalVersion, obj.baseMesh.geometryVersion());
         vHash = hashMix(vHash, evalMesh.geometryVersion());
-        vHash = hashMix(vHash, matHash);
-        vHash = hashMix(vHash, (static_cast<uint64_t>(scene.selectMode) << 4) | (isActive ? 1ULL : 0ULL));
-        vHash = hashMix(vHash, static_cast<uint64_t>(shadingMode));
-
+        if (isActive) vHash = hashMix(vHash, static_cast<uint64_t>(scene.selectMode)+1);
         auto& cache = objectCache_[obj.id];
         cache.worldMatrix = scene.worldMatrix(obj.id);
-        if (cache.versionHash == vHash && cache.surfVao != 0) continue;
+        auto version = [&] { return hashMix(vHash, computeMaterialsHash(scene,cache.materials)); };
+        if (cache.versionHash == version() && cache.surfVao != 0) continue;
 
         // Rebuild surface VBO (in object local space -> zero rebuild when transforming object!)
         SplitRenderMesh split = evalMesh.buildSplitRenderMesh();
@@ -813,12 +822,7 @@ void Renderer::syncObjectCache(const tmesh::Scene& scene) {
         lineVerts_.clear();
         const auto& edges = evalMesh.edges();
         lineVerts_.reserve(edges.size() * 14);
-        Vec4 wireCol = isActive ? Vec4{0.10f, 0.14f, 0.22f, 0.56f} : Vec4{0.08f, 0.10f, 0.15f, 0.28f};
-        if (shadingMode == ShadingMode::Wireframe) {
-            wireCol = isActive ? Vec4{0.42f, 0.86f, 1.0f, 0.92f} : Vec4{0.48f, 0.56f, 0.68f, 0.52f};
-        } else if (shadingMode == ShadingMode::XRay) {
-            wireCol = isActive ? Vec4{0.62f, 0.92f, 1.0f, 0.72f} : Vec4{0.45f, 0.60f, 0.72f, 0.34f};
-        }
+        Vec4 wireCol = isActive ? Vec4{0.28f,0.68f,0.86f,0.80f} : Vec4{0.42f,0.53f,0.64f,0.50f};
         for (const auto& e : edges) {
             Vec4 col = wireCol;
             if (isActive && e.crease > 0.01f) {
@@ -847,7 +851,10 @@ void Renderer::syncObjectCache(const tmesh::Scene& scene) {
         glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(lineVerts_.size() * sizeof(float)), lineVerts_.data(), GL_STATIC_DRAW);
         glBindVertexArray(0);
 
-        cache.versionHash = vHash;
+        cache.materials = std::move(split.triMaterialIndex);
+        std::sort(cache.materials.begin(), cache.materials.end());
+        cache.materials.erase(std::unique(cache.materials.begin(),cache.materials.end()),cache.materials.end());
+        cache.versionHash = version();
     }
 }
 
@@ -897,6 +904,7 @@ void Renderer::renderInfiniteGrid(const tmesh::Mat4& vp, const tmesh::Mat4& vpIn
     glUniformMatrix4fv(uGridVPInv_, 1, GL_FALSE, vpInv.m.data());
     Vec3 eyePos = camera.eye();
     glUniform3f(uGridEyePos_, eyePos.x, eyePos.y, eyePos.z);
+    glUniform1f(uGridStep_, gridStep);
     glUniform1i(uGridOrtho_, camera.orthographic ? 1 : 0);
 
     glDepthMask(GL_FALSE);
@@ -988,8 +996,7 @@ void Renderer::renderEditOverlays(const tmesh::Scene& scene, const tmesh::Mat4& 
     glLineWidth(1.0f);
     for (const auto& obj : scene.objects) {
         if (!obj.visible) continue;
-        bool isActive = (obj.id == scene.activeObjectId);
-        if (!(showWireOverlay || shadingMode == ShadingMode::Wireframe || shadingMode == ShadingMode::XRay || isActive)) {
+        if (!(showWireOverlay || shadingMode == ShadingMode::Wireframe || shadingMode == ShadingMode::XRay)) {
             continue;
         }
         auto it = objectCache_.find(obj.id);
@@ -1208,8 +1215,8 @@ void Renderer::renderAxisGuide(const tmesh::Scene& scene, const tmesh::Mat4& vp)
 }
 
 void Renderer::renderLoupePass(const tmesh::Scene& scene) {
-    // Render real 2.5x zoomed OpenGL ES sub-frustum at the floating loupe position above the user's thumb!
-    int sz = std::clamp(static_cast<int>(loupeSizePx), 64, std::min(width_, height_) / 2);
+    // Render real 2.6x zoomed OpenGL ES sub-frustum at the floating loupe position above the user's thumb!
+    int sz = std::min(std::max(64, int(loupeSizePx)), std::max(1, std::min(width_, height_)/2));
     int vx = std::clamp(static_cast<int>(loupeCenterX - sz * 0.5f), 0, std::max(0, width_ - sz));
     // Android screen Y is top-down; GL viewport Y is bottom-up
     int glCenterY = height_ - static_cast<int>(loupeCenterY);
@@ -1220,9 +1227,8 @@ void Renderer::renderLoupePass(const tmesh::Scene& scene) {
     float ndcY = 1.0f - (2.0f * loupeTouchY) / std::max(static_cast<float>(height_), 1.0f);
 
     float zoom = 2.6f;
-    float aspectFull = static_cast<float>(width_) / std::max(static_cast<float>(height_), 1.0f);
-    // Scale X by aspectFull so the square loupe viewport preserves exact 1:1 aspect ratio
-    Mat4 subZoom = Mat4::scale({zoom * aspectFull, zoom, 1.0f}) * Mat4::translate({-ndcX, -ndcY, 0.0f});
+    Mat4 subZoom = Mat4::scale({zoom*width_/sz, zoom*height_/sz, 1.0f}) *
+                   Mat4::translate({-ndcX,-ndcY,0.0f});
     Mat4 vpLoupe = subZoom * viewProj();
     Mat4 vpLoupeInv = vpLoupe.inverse();
 

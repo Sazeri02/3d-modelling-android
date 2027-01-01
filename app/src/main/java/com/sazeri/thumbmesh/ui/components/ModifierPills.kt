@@ -192,25 +192,25 @@ fun ModifierInspectorCard(
                 }
                 ModifierType.Array -> {
                     Text("Count: ${mod.intA}", color = StudioColors.TextMuted, fontSize = 11.sp)
-                    Slider(
+                    CommitSlider(
                         value = mod.intA.toFloat().coerceIn(1f, 16f),
                         onValueChange = { onUpdate(it.toInt(), 0, mod.floatA, mod.floatB, mod.floatC, false, false, false) },
                         valueRange = 1f..16f,
                         steps = 14
                     )
                     Text("Offset X: ${"%.2f".format(mod.floatA)} m · Y: ${"%.2f".format(mod.floatC)} m", color = StudioColors.TextMuted, fontSize = 11.sp)
-                    Slider(
+                    CommitSlider(
                         value = mod.floatA.coerceIn(-3f, 3f),
                         onValueChange = { onUpdate(mod.intA, 0, it, mod.floatB, mod.floatC, false, false, false) },
                         valueRange = -3f..3f
                     )
-                    Slider(
+                    CommitSlider(
                         value = mod.floatC.coerceIn(-2f, 2f),
                         onValueChange = { onUpdate(mod.intA, 0, mod.floatA, mod.floatB, it, false, false, false) },
                         valueRange = -2f..2f
                     )
                     Text("Twist Y: ${"%.0f".format(mod.floatB)}°", color = StudioColors.TextMuted, fontSize = 11.sp)
-                    Slider(
+                    CommitSlider(
                         value = mod.floatB.coerceIn(-90f, 90f),
                         onValueChange = { onUpdate(mod.intA, 0, mod.floatA, it, mod.floatC, false, false, false) },
                         valueRange = -90f..90f
@@ -218,19 +218,19 @@ fun ModifierInspectorCard(
                 }
                 ModifierType.Bevel -> {
                     Text("Width: ${"%.3f".format(mod.floatA)} m", color = StudioColors.TextMuted, fontSize = 11.sp)
-                    Slider(
+                    CommitSlider(
                         value = mod.floatA.coerceIn(0.005f, 0.3f),
                         onValueChange = { onUpdate(mod.intA, 0, it, mod.floatB, mod.floatC, false, false, false) },
                         valueRange = 0.005f..0.3f
                     )
                     Text("Segments: ${mod.intA} · Profile: ${"%.2f".format(mod.floatB)}", color = StudioColors.TextMuted, fontSize = 11.sp)
-                    Slider(
+                    CommitSlider(
                         value = mod.intA.toFloat().coerceIn(1f, 6f),
                         onValueChange = { onUpdate(it.toInt(), 0, mod.floatA, mod.floatB, mod.floatC, false, false, false) },
                         valueRange = 1f..6f,
                         steps = 4
                     )
-                    Slider(
+                    CommitSlider(
                         value = mod.floatB.coerceIn(0.1f, 1.0f),
                         onValueChange = { onUpdate(mod.intA, 0, mod.floatA, it, mod.floatC, false, false, false) },
                         valueRange = 0.1f..1.0f
@@ -238,7 +238,7 @@ fun ModifierInspectorCard(
                 }
                 ModifierType.Subdivision -> {
                     Text("Catmull-Clark Level: ${mod.intA}", color = StudioColors.TextMuted, fontSize = 11.sp)
-                    Slider(
+                    CommitSlider(
                         value = mod.intA.toFloat().coerceIn(1f, 3f),
                         onValueChange = { onUpdate(it.toInt(), 0, 0f, 0f, 0f, false, false, false) },
                         valueRange = 1f..3f,
@@ -268,12 +268,12 @@ fun ModifierInspectorCard(
                 }
                 ModifierType.Solidify -> {
                     Text("Thickness: ${"%.3f".format(mod.floatA)} m · Offset: ${"%.2f".format(mod.floatB)}", color = StudioColors.TextMuted, fontSize = 11.sp)
-                    Slider(
+                    CommitSlider(
                         value = mod.floatA.coerceIn(0.01f, 0.5f),
                         onValueChange = { onUpdate(0, 0, it, mod.floatB, 0f, mod.flagA, false, false) },
                         valueRange = 0.01f..0.5f
                     )
-                    Slider(
+                    CommitSlider(
                         value = mod.floatB.coerceIn(-1f, 1f),
                         onValueChange = { onUpdate(0, 0, mod.floatA, it, 0f, mod.flagA, false, false) },
                         valueRange = -1f..1f
@@ -299,14 +299,14 @@ fun ModifierInspectorCard(
                     }
                     if (mod.intA == 2) {
                         Text("Taper Factor: ${"%.2f".format(mod.floatB)}", color = StudioColors.TextMuted, fontSize = 11.sp)
-                        Slider(
+                        CommitSlider(
                             value = mod.floatB.coerceIn(-1.2f, 1.8f),
                             onValueChange = { onUpdate(mod.intA, mod.intB, mod.floatA, it, 0f, false, false, false) },
                             valueRange = -1.2f..1.8f
                         )
                     } else {
                         Text("Angle: ${"%.0f".format(mod.floatA)}°", color = StudioColors.TextMuted, fontSize = 11.sp)
-                        Slider(
+                        CommitSlider(
                             value = mod.floatA.coerceIn(-180f, 180f),
                             onValueChange = { onUpdate(mod.intA, mod.intB, it, mod.floatB, 0f, false, false, false) },
                             valueRange = -180f..180f
@@ -315,7 +315,7 @@ fun ModifierInspectorCard(
                 }
                 ModifierType.Wireframe -> {
                     Text("Strut Thickness: ${"%.3f".format(mod.floatA)} m", color = StudioColors.TextMuted, fontSize = 11.sp)
-                    Slider(
+                    CommitSlider(
                         value = mod.floatA.coerceIn(0.01f, 0.25f),
                         onValueChange = { onUpdate(0, 0, it, 0f, 0f, false, false, false) },
                         valueRange = 0.01f..0.25f
@@ -323,12 +323,12 @@ fun ModifierInspectorCard(
                 }
                 ModifierType.Displace -> {
                     Text("Strength: ${"%.2f".format(mod.floatA)} m · Scale: ${"%.1f".format(mod.floatB)}", color = StudioColors.TextMuted, fontSize = 11.sp)
-                    Slider(
+                    CommitSlider(
                         value = mod.floatA.coerceIn(-0.8f, 0.8f),
                         onValueChange = { onUpdate(mod.intA, 0, it, mod.floatB, 0f, false, false, false) },
                         valueRange = -0.8f..0.8f
                     )
-                    Slider(
+                    CommitSlider(
                         value = mod.floatB.coerceIn(0.4f, 8.0f),
                         onValueChange = { onUpdate(mod.intA, 0, mod.floatA, it, 0f, false, false, false) },
                         valueRange = 0.4f..8.0f

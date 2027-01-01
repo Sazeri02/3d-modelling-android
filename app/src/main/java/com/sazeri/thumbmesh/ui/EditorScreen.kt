@@ -88,10 +88,10 @@ fun EditorScreen(
     val scope = rememberCoroutineScope()
     var glView by remember { mutableStateOf<ViewportView?>(null) }
 
-    var activeTool by remember { mutableStateOf(ToolMode.Select) }
+    var activeTool by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ToolMode.Select) }
     var selectAction by remember { mutableStateOf(SelectAction.Replace) }
-    var axisLock by remember { mutableStateOf(AxisLock.Free) }
-    var shadingMode by remember { mutableStateOf(ShadingMode.PBR) }
+    var axisLock by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AxisLock.Free) }
+    var shadingMode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ShadingMode.PBR) }
     var showGrid by remember { mutableStateOf(true) }
     var wireOverlay by remember { mutableStateOf(true) }
     var showBackfaces by remember { mutableStateOf(false) }
@@ -113,6 +113,7 @@ fun EditorScreen(
     var boxY1 by remember { mutableFloatStateOf(0f) }
 
     var liveValueText by remember { mutableStateOf<String?>(null) }
+    var dragStart by remember { mutableStateOf<ModalOpState?>(null) }
     var modalOp by remember { mutableStateOf<ModalOpState?>(null) }
 
     var toastText by remember { mutableStateOf<String?>(null) }
@@ -151,6 +152,15 @@ fun EditorScreen(
         }
     }
 
+    fun checked(success: String, failure: String, action: () -> Boolean) {
+        var ok = false
+        runGL(onUiDone = { toast(if (ok) success else failure) }) { ok = action() }
+    }
+
+    LaunchedEffect(summary.evaluationFailed, summary.revision) {
+        if (summary.evaluationFailed) toast("Modifier stopped. Check targets or reduce complexity before export.")
+    }
+
     fun startModalOp(kind: ModalOpKind) {
         closeAllSheets()
         val initial = when (kind) {
@@ -182,7 +192,7 @@ fun EditorScreen(
     fun updateModalOp(next: ModalOpState) {
         modalOp = next
         val ax = axisLock.code
-        runGL(refreshSummary = false) {
+        glView?.preview {
             NativeEngine.nativeUpdateModalOp(next.primary, next.secondary, next.intParam, next.flagParam, ax)
         }
     }
@@ -190,8 +200,9 @@ fun EditorScreen(
     fun confirmModalOp() {
         val cur = modalOp ?: return
         modalOp = null
-        runGL(onUiDone = { toast("${cur.kind.label} applied") }) {
-            NativeEngine.nativeCommitSession()
+        var applied = false
+        runGL(onUiDone = { toast(if (applied) "${cur.kind.label} applied" else "Invalid preview. No changes applied.") }) {
+            applied = NativeEngine.nativeCommitSession()
         }
     }
 
@@ -200,6 +211,17 @@ fun EditorScreen(
         modalOp = null
         runGL(onUiDone = { toast("Cancelled") }) {
             NativeEngine.nativeCancelSession()
+        }
+    }
+
+    androidx.activity.compose.BackHandler {
+        when {
+            modalOp != null -> cancelModalOp()
+            radialVisible || showMeshTools || showMaterials || showOutliner || editingModifierId != null -> {
+                radialVisible = false
+                closeAllSheets()
+            }
+            else -> runGL(refreshSummary = false, onUiDone = onOpenGallery) {}
         }
     }
 
@@ -222,6 +244,7 @@ fun EditorScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(glView, currentFileName, summary.revision) { glView?.requestRender() }
     var savedRevision by remember(currentFileName) { mutableStateOf(summary.revision) }
     LaunchedEffect(currentFileName, summary.revision) {
         if (savedRevision != summary.revision) {
@@ -239,6 +262,16 @@ fun EditorScreen(
         }
     }
 
+    LaunchedEffect(glView, currentFileName) {
+        glView?.runOnGLAndRender(refreshSummary = false) {
+            NativeEngine.nativeSetActiveTool(activeTool.code)
+            NativeEngine.nativeSetShadingMode(shadingMode.code)
+            NativeEngine.nativeSetAxisGuide(axisLock.code)
+            NativeEngine.nativeSetViewportFlags(showGrid, wireOverlay, showBackfaces)
+            NativeEngine.nativeSetSnapConfig(snapSettings.enabled, snapSettings.gridStep, snapSettings.angleStepDeg)
+        }
+    }
+
     // Keep ViewportView synced with current UI tool/mode state
     LaunchedEffect(activeTool, summary.selectMode, selectAction, axisLock, snapSettings, modalOp, glView) {
         glView?.let { v ->
@@ -251,25 +284,26 @@ fun EditorScreen(
         }
     }
 
+    var parameterTool by remember { mutableStateOf<String?>(null) }
     fun runMeshToolAction(id: String) {
+        if (id == "poke") { startModalOp(ModalOpKind.Poke); return }
+        if (id in listOf("bridge","weld","bisect_y","bisect_x","bisect_z")) {
+            parameterTool = id
+            return
+        }
         var msg = ""
         runGL(onUiDone = { if (msg.isNotEmpty()) toast(msg) }) {
             msg = when (id) {
-                "bridge" -> if (NativeEngine.nativeBridgeEdges(1)) "Bridged loops" else "Select 2 edges / loops"
                 "fill" -> if (NativeEngine.nativeFillSelection()) "Filled face" else "Select 3+ verts or edge loop"
-                "poke" -> if (NativeEngine.nativePokeFaces(0f)) "Poked faces" else "Select faces first"
                 "connect" -> if (NativeEngine.nativeConnectVertices()) "Connected vertices" else "Select 2 verts on a face"
                 "dissolve" -> if (NativeEngine.nativeDissolveEdges()) "Dissolved edges" else "Select interior edges"
                 "subdiv_cc" -> if (NativeEngine.nativeSubdivide(1, simple = false)) "Catmull-Clark subdivided" else "Empty mesh"
                 "subdiv_simple" -> if (NativeEngine.nativeSubdivide(1, simple = true)) "Simple subdivided" else "Empty mesh"
                 "quadrangulate" -> if (NativeEngine.nativeQuadrangulate(40f)) "Converted tris to quads" else "No coplanar tri pairs"
                 "triangulate" -> if (NativeEngine.nativeTriangulate()) "Triangulated" else "Already triangles"
-                "bisect_y" -> if (NativeEngine.nativeBisect(1, false, false, false)) "Sliced along Y plane" else "Nothing sliced"
-                "bisect_x" -> if (NativeEngine.nativeBisect(0, false, false, false)) "Sliced along X plane" else "Nothing sliced"
                 "smooth" -> if (NativeEngine.nativeSmoothSelection(3, 0.45f)) "Smoothed selection" else "Nothing selected"
                 "flatten" -> if (NativeEngine.nativeFlattenSelection(axisLock.code)) "Flattened selection" else "Select 2+ elements"
                 "merge" -> if (NativeEngine.nativeMergeVertices(-1f)) "Merged vertices" else "Select 2+ vertices"
-                "weld" -> if (NativeEngine.nativeMergeVertices(0.02f)) "Welded nearby verts" else "No verts within 0.02m"
                 "symmetrize_x" -> if (NativeEngine.nativeSymmetrize(0)) "Symmetrized across X" else "Symmetrize failed"
                 "separate" -> if (NativeEngine.nativeSeparateSelection() != 0) "Separated to new object" else "Select subset of faces"
                 "dup_faces" -> if (NativeEngine.nativeDuplicateFaces()) "Duplicated faces" else "Select faces first"
@@ -299,6 +333,42 @@ fun EditorScreen(
         }
     }
 
+    parameterTool?.let { id ->
+        var input by remember(id) { mutableStateOf(if (id=="bridge") "1" else "0.001") }
+        var side by remember(id) { androidx.compose.runtime.mutableIntStateOf(0) }
+        var cap by remember(id) { mutableStateOf(true) }
+        val bisect = id.startsWith("bisect")
+        val number = input.replace(',', '.').toFloatOrNull() ?: Float.NaN
+        val valid = bisect || (number.isFinite() && number>0 &&
+            (id!="bridge" || (number<=8 && number==number.toInt().toFloat())))
+        androidx.compose.material3.AlertDialog(onDismissRequest = { parameterTool = null },
+            title = { Text(if (bisect) "Bisect at bounds center" else if (id=="bridge") "Bridge" else "Weld selected vertices") },
+            text = {
+                if (bisect) Column {
+                    androidx.compose.material3.TextButton(onClick = { side = (side+1)%3 }) {
+                        Text(listOf("Keep both sides","Keep positive side","Keep negative side")[side])
+                    }
+                    if (side!=0) androidx.compose.material3.TextButton(onClick = { cap = !cap }) {
+                        Text(if (cap) "Cap enabled" else "Cap disabled")
+                    }
+                } else androidx.compose.material3.OutlinedTextField(value = input, onValueChange = { input=it },
+                    singleLine = true, isError = !valid, label = { Text(if (id=="bridge") "Segments (1–8)" else "Distance (m)") })
+            },
+            confirmButton = { androidx.compose.material3.TextButton(enabled=valid, onClick = {
+                parameterTool=null
+                checked("Edit applied", "Check selection and parameters") {
+                    when (id) {
+                        "bridge" -> NativeEngine.nativeBridgeEdges(number.toInt())
+                        "weld" -> NativeEngine.nativeMergeVertices(number)
+                        else -> NativeEngine.nativeBisect("xyz".indexOf(id.last()), side==1, side==2, cap && side!=0)
+                    }
+                }
+            }) { Text("Apply") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { parameterTool=null }) { Text("Cancel") } })
+    }
+
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 460
+    var showViews by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize().background(StudioColors.BgDeep)) {
         // Full-bleed OpenGL ES 3.2 Studio Viewport
         AndroidView(
@@ -318,21 +388,11 @@ fun EditorScreen(
                         boxRectVisible = show
                         boxX0 = x0; boxY0 = y0; boxX1 = x1; boxY1 = y1
                     },
+                    onModalStart = { dragStart = modalOp },
+                    onModalCancel = { cancelModalOp() },
                     onModalDrag = { dx, _ ->
-                        val cur = modalOp ?: return@ViewportView
-                        val nextPrimary = when (cur.kind) {
-                            ModalOpKind.Extrude -> (cur.primary + dx * 0.005f).coerceIn(-3.0f, 3.0f)
-                            ModalOpKind.Inset -> (cur.primary + dx * 0.0025f).coerceIn(0.02f, 0.90f)
-                            ModalOpKind.Bevel -> (cur.primary + dx * 0.0012f).coerceIn(0.005f, 0.40f)
-                            ModalOpKind.LoopCut -> (cur.primary + dx * 0.002f).coerceIn(0.05f, 0.95f)
-                            ModalOpKind.Poke -> (cur.primary + dx * 0.004f).coerceIn(-2.0f, 2.0f)
-                        }
-                        val snapped = if (snapSettings.enabled && cur.kind == ModalOpKind.Extrude) {
-                            GestureController.snapScalar(nextPrimary, snapSettings.gridStep * 0.5f)
-                        } else {
-                            nextPrimary
-                        }
-                        updateModalOp(cur.copy(primary = snapped))
+                        val start = dragStart ?: return@ViewportView
+                        updateModalOp(start.copy(primary = GestureController.modalValue(start, dx, snapSettings)))
                     },
                     onLiveValue = { txt -> liveValueText = txt },
                     onToast = { msg -> toast(msg) }
@@ -438,7 +498,9 @@ fun EditorScreen(
                         if (res != null) { repo.shareExportedFile(res); toast("Exported Binary STL") } else toast("Export failed")
                     }
                 },
-                onImportModel = onImportModel,
+                onImportModel = {
+                    if (modalOp != null) toast("Confirm or cancel the preview first") else onImportModel()
+                },
                 onSave = {
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { repo.saveCurrent(currentFileName) }
@@ -447,7 +509,7 @@ fun EditorScreen(
                 }
             )
 
-            ModifierPillStrip(
+            if (!compact || (!showViews && modalOp == null && !activeTool.isTransform)) ModifierPillStrip(
                 modifiers = summary.activeModifiers,
                 onAddModifier = { type ->
                     var addedId = 0
@@ -473,7 +535,10 @@ fun EditorScreen(
 
             // Right-aligned live-rotating 3D orientation gizmo, Persp/Ortho & poly health readout
             Box(modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp)) {
-                AxisRulerHud(
+                if (compact) androidx.compose.material3.TextButton(onClick = { showViews = !showViews }) {
+                    Text(if (showViews) "Hide views" else "Views")
+                }
+                if (!compact || showViews) AxisRulerHud(
                     cameraBasis = cameraBasis,
                     totalTriangles = summary.totalTriangles,
                     totalVertices = summary.totalVertices,
@@ -533,32 +598,31 @@ fun EditorScreen(
         ) {
             // Live transform readout OR interactive modal operation HUD!
             val curModal = modalOp
-            if (curModal != null || liveValueText != null) {
+            if (curModal != null || activeTool.isTransform) {
                 val pillValue = when {
                     curModal != null -> {
                         val unit = if (curModal.kind.unit.isNotEmpty()) " ${curModal.kind.unit}" else ""
                         "${"%.2f".format(curModal.primary)}$unit"
                     }
-                    else -> liveValueText ?: ""
+                    else -> liveValueText ?: when (activeTool) {
+                        ToolMode.Move -> "0 m"
+                        ToolMode.Rotate -> "0°"
+                        else -> "1×"
+                    }
                 }
                 NumericPill(
-                    label = curModal?.kind?.label ?: activeTool.label,
+                    label = curModal?.kind?.label ?: activeTool.label + " " + when {
+                        axisLock != AxisLock.Free -> axisLock.label
+                        activeTool == ToolMode.Rotate -> "Y"
+                        activeTool == ToolMode.Move -> "X"
+                        else -> "XYZ"
+                    },
                     valueText = pillValue,
                     modalOp = curModal,
-                    onScrubDelta = { dx ->
-                        if (curModal != null) {
-                            val stepScale = when (curModal.kind) {
-                                ModalOpKind.Bevel -> 0.001f
-                                ModalOpKind.Inset, ModalOpKind.LoopCut -> 0.002f
-                                else -> 0.004f
-                            }
-                            val nextVal = when (curModal.kind) {
-                                ModalOpKind.Inset -> (curModal.primary + dx * stepScale).coerceIn(0.02f, 0.90f)
-                                ModalOpKind.Bevel -> (curModal.primary + dx * stepScale).coerceIn(0.005f, 0.40f)
-                                ModalOpKind.LoopCut -> (curModal.primary + dx * stepScale).coerceIn(0.05f, 0.95f)
-                                else -> (curModal.primary + dx * stepScale).coerceIn(-3.0f, 3.0f)
-                            }
-                            updateModalOp(curModal.copy(primary = nextVal))
+                    onScrubStart = { dragStart = modalOp },
+                    onScrubDelta = { total ->
+                        dragStart?.let { start ->
+                            updateModalOp(start.copy(primary = GestureController.modalValue(start, total, snapSettings)))
                         }
                     },
                     onCommitExact = { exact ->
@@ -568,16 +632,12 @@ fun EditorScreen(
                         } else if (activeTool.isTransform) {
                             val toolCode = activeTool.code
                             val ax = axisLock.code
-                            runGL(onUiDone = { toast("${activeTool.label} $exact") }) {
-                                if (toolCode == 1) {
-                                    val dx = if (ax == 1 || ax == 0 || ax == 4 || ax == 5) exact else 0f
-                                    val dy = if (ax == 2) exact else 0f
-                                    val dz = if (ax == 3) exact else 0f
-                                    NativeEngine.nativeTransformDelta(1, ax, dx, dy, dz)
-                                } else {
-                                    NativeEngine.nativeTransformDelta(toolCode, ax, exact, 0f, 0f)
-                                }
-                                NativeEngine.nativeCommitHistory(activeTool.label)
+                            var applied = false
+                            runGL(onUiDone = { toast(if (applied) "Transform applied" else "Cannot apply to this selection") }) {
+                                val dx = if (toolCode != 1 || ax in listOf(0,1,4,5)) exact else 0f
+                                val dy = if (ax in listOf(2,4,6)) exact else 0f
+                                val dz = if (ax in listOf(3,5,6)) exact else 0f
+                                applied = NativeEngine.nativeTransformDelta(toolCode, ax, dx, dy, dz)
                             }
                         }
                     },
@@ -603,7 +663,7 @@ fun EditorScreen(
                     onReorder = { delta -> runGL { NativeEngine.nativeReorderModifier(editingModifier.id, delta) } },
                     onApply = {
                         val id = editingModifier.id
-                        runGL(onUiDone = { editingModifierId = null; toast("Modifier applied") }) {
+                        checked("Modifier applied", "Check locks, disabled steps and Boolean targets") {
                             NativeEngine.nativeApplyModifier(id)
                         }
                     },
@@ -633,7 +693,7 @@ fun EditorScreen(
                     onRename = { id, newName -> runGL { NativeEngine.nativeRenameObject(id, newName) } },
                     onToggleVisible = { o -> runGL { NativeEngine.nativeSetObjectFlags(o.id, !o.visible, o.locked) } },
                     onToggleLocked = { o -> runGL { NativeEngine.nativeSetObjectFlags(o.id, o.visible, !o.locked) } },
-                    onDuplicate = { id -> runGL(onUiDone = { toast("Duplicated") }) { NativeEngine.nativeDuplicateObject(id) } },
+                    onDuplicate = { id -> checked("Duplicated", "Cannot duplicate") { NativeEngine.nativeDuplicateObject(id) != 0 } },
                     onDelete = { id -> runGL { NativeEngine.nativeDeleteObject(id) } },
                     onMergePair = { pId, sId ->
                         var ok = false
@@ -641,21 +701,21 @@ fun EditorScreen(
                     },
                     onSetParent = { cId, pId ->
                         var ok = false
-                        runGL(onUiDone = { if (ok) toast(if (pId == 0) "Unparented" else "Parented") }) {
+                        runGL(onUiDone = { toast(if (!ok) "Cannot preserve transform. Check locks, shear and cycles." else if (pId == 0) "Unparented" else "Parented") }) {
                             ok = NativeEngine.nativeSetParent(cId, pId)
                         }
                     },
                     onUpdateTransform = { id, px, py, pz, rx, ry, rz, sx, sy, sz ->
-                        runGL { NativeEngine.nativeSetObjectTransform(id, px, py, pz, rx, ry, rz, sx, sy, sz) }
+                        checked("Transform updated", "Cannot edit transform") { NativeEngine.nativeSetObjectTransform(id, px, py, pz, rx, ry, rz, sx, sy, sz) }
                     },
                     onSetSmoothShading = { smooth, angle ->
                         runGL { NativeEngine.nativeSetSmoothShading(smooth, angle) }
                     },
                     onSetOrigin = { mode ->
-                        runGL(onUiDone = { toast("Origin updated") }) { NativeEngine.nativeSetOrigin(mode) }
+                        checked("Origin updated", "Cannot move origin. Check modifiers and locks.") { NativeEngine.nativeSetOrigin(mode) }
                     },
                     onFreezeTransforms = {
-                        runGL(onUiDone = { toast("Transforms frozen") }) { NativeEngine.nativeApplyTransforms() }
+                        checked("Transforms frozen", "Cannot freeze. Check modifiers, locks and child transforms.") { NativeEngine.nativeApplyTransforms() }
                     },
                     onRepairMesh = {
                         runMeshToolAction("repair")
@@ -667,7 +727,7 @@ fun EditorScreen(
             if (showMaterials) {
                 MaterialSheet(
                     materials = summary.materials,
-                    onAssignMaterial = { idx -> runGL(onUiDone = { toast("Material assigned") }) { NativeEngine.nativeAssignMaterial(idx) } },
+                    onAssignMaterial = { idx -> checked("Material assigned", "Select editable faces or an object") { NativeEngine.nativeAssignMaterial(idx) } },
                     onUpdateMaterial = { idx, r, g, b, met, rough ->
                         runGL { NativeEngine.nativeUpdateMaterial(idx, r, g, b, met, rough) }
                     },
@@ -681,7 +741,7 @@ fun EditorScreen(
                 )
             }
 
-            BottomToolDock(
+            if (!(compact && (showOutliner || showMeshTools || showMaterials || editingModifier != null || modalOp != null))) BottomToolDock(
                 selectMode = summary.selectMode,
                 selectAction = selectAction,
                 activeTool = activeTool,
@@ -779,13 +839,13 @@ fun EditorScreen(
                     "connect" -> runMeshToolAction("connect")
                     "smooth" -> runMeshToolAction("smooth")
                     "merge" -> runMeshToolAction("merge")
-                    "delete" -> runGL(onUiDone = { toast("Deleted") }) { NativeEngine.nativeDeleteSelection() }
+                    "delete" -> checked("Deleted", "Nothing editable selected") { NativeEngine.nativeDeleteSelection() }
                     "material" -> { closeAllSheets(); showMaterials = true }
                     "select_all" -> runMeshToolAction("sel_all")
                     "move" -> { activeTool = ToolMode.Move; runGL(refreshSummary = false) { NativeEngine.nativeSetActiveTool(1) } }
                     "rotate" -> { activeTool = ToolMode.Rotate; runGL(refreshSummary = false) { NativeEngine.nativeSetActiveTool(2) } }
                     "scale" -> { activeTool = ToolMode.Scale; runGL(refreshSummary = false) { NativeEngine.nativeSetActiveTool(3) } }
-                    "duplicate" -> runGL(onUiDone = { toast("Duplicated") }) { NativeEngine.nativeDuplicateObject(summary.activeObjectId) }
+                    "duplicate" -> checked("Duplicated", "Cannot duplicate") { NativeEngine.nativeDuplicateObject(summary.activeObjectId) != 0 }
                     "mirror" -> {
                         var id = 0
                         runGL(onUiDone = { if (id != 0) { closeAllSheets(); editingModifierId = id; toast("Added Mirror") } }) {

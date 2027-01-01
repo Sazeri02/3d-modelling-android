@@ -256,17 +256,28 @@ uint32_t pickBoxSelection(
     Vec2 rMax{std::max(cornerA.x, cornerB.x), std::max(cornerA.y, cornerB.y)};
 
     if (mode == SelectMode::Object) {
-        uint32_t count = 0;
+        // Object mode has one active object. Resolve overlaps by depth, and
+        // never report that several objects were selected when only one was.
+        uint32_t hit = 0;
+        float nearest = std::numeric_limits<float>::infinity();
         for (const auto& obj : scene.objects) {
             if (!obj.visible || obj.locked) continue;
-            Vec3 c = scene.worldMatrix(obj.id).transformPoint(scene.ensureEvaluated(obj.id).bounds().center());
-            Vec2 sp; float depth = 0.0f;
-            if (projectToScreen(c, viewProj, viewWidth, viewHeight, sp, depth) && pointInRect(sp, rMin, rMax)) {
-                scene.activeObjectId = obj.id;
-                ++count;
-            }
+            auto box = scene.ensureEvaluated(obj.id).bounds();
+            if (!box.valid()) continue;
+            Vec3 c = scene.worldMatrix(obj.id).transformPoint(box.center());
+            Vec2 sp;
+            float depth;
+            if (!projectToScreen(c,viewProj,viewWidth,viewHeight,sp,depth) || !pointInRect(sp,rMin,rMax)) continue;
+            if (!allowOccluded && pickScene(scene,sp,viewWidth,viewHeight,viewProj,mode,0,false).objectId!=obj.id) continue;
+            if (action==SelectAction::Subtract && scene.activeObjectId!=obj.id) continue;
+            if (depth < nearest) { hit = obj.id; nearest = depth; }
         }
-        return count;
+        if (action==SelectAction::Add && scene.activeObjectId) return 0;
+        if (!hit && action!=SelectAction::Replace) return 0;
+        if (action==SelectAction::Subtract || (action==SelectAction::Toggle && scene.activeObjectId==hit))
+            scene.activeObjectId = 0;
+        else scene.activeObjectId = hit;
+        return hit ? 1 : 0;
     }
 
     SceneObject* active = scene.activeObject();

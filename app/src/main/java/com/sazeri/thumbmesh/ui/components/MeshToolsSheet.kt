@@ -112,7 +112,7 @@ fun MeshToolsSheet(
                         "Smooth" to "smooth",
                         "Flatten" to "flatten",
                         "Merge Center" to "merge",
-                        "Weld 0.02" to "weld",
+                        "Weld…" to "weld",
                         "Symmetrize X" to "symmetrize_x"
                     ),
                     StudioColors.AccentGreen,
@@ -148,7 +148,7 @@ fun MeshToolsSheet(
                         "UV Planar" to "uv_planar",
                         "UV Cylinder" to "uv_cyl",
                         "UV Sphere" to "uv_sphere",
-                        "Bisect X" to "bisect_x"
+                        "Bisect X" to "bisect_x", "Bisect Z" to "bisect_z"
                     ),
                     StudioColors.AccentCyan,
                     onAction

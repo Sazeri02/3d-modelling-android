@@ -1,0 +1,194 @@
+#include "thumbmesh/io.hpp"
+#include "thumbmesh/history.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <cmath>
+
+using namespace tmesh;
+#define REQUIRE(condition)                                                                                 \
+    do {                                                                                                   \
+        if (!(condition))                                                                                  \
+            throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +              \
+                                     " " #condition);                                                      \
+    } while (0)
+
+static void durableProjects() {
+    Scene s, restored;
+    s.name = "模型 🐧";
+    Mesh polygon;
+    std::vector<uint32_t> face;
+    for (unsigned i = 0; i < 1025; i++) {
+        float a = 2 * kPi * i / 1025;
+        face.push_back(polygon.addVertex({std::cos(a), std::sin(a), 0}));
+    }
+    polygon.addFace(face);
+    s.activeObject()->baseMesh = polygon;
+    for (int i = 0; i < 129; i++) {
+        auto id = s.addModifier(1, ModifierType::Mirror);
+        s.findModifier(1, id)->enabled = false;
+    }
+    REQUIRE(io::saveProject(s, "large.tmesh"));
+    REQUIRE(io::loadProject("large.tmesh", restored));
+    REQUIRE(restored.name == s.name);
+    REQUIRE(restored.activeObject()->baseMesh.faces[0].verts.size() == 1025);
+    REQUIRE(restored.activeObject()->modifiers.size() == 129);
+
+    s.resetWithDefaultCube();
+    History history;
+    history.push(s, "Start");
+    s.addPrimitive(PrimitiveType::Cube, "Two");
+    history.push(s, "Two");
+    REQUIRE(history.saveToFile("project.tmesh.hist"));
+    s.addPrimitive(PrimitiveType::Cube, "Three");
+    REQUIRE(io::saveProject(s, "project.tmesh"));
+    bool discarded = false;
+    History loaded;
+    REQUIRE(io::loadProject("project.tmesh", restored, &loaded, &discarded));
+    REQUIRE(discarded && !loaded.undo(restored) && restored.objects.size() == 3);
+    history.push(s, "Three");
+    REQUIRE(io::saveDocument(io::serializeScene(s), history, "project.tmesh"));
+    REQUIRE(io::loadProject("project.tmesh", restored, &loaded, &discarded));
+    REQUIRE(!discarded && loaded.undo(restored) && restored.objects.size() == 2);
+    REQUIRE(loaded.redo(restored) && restored.objects.size() == 3);
+    REQUIRE(loaded.undo(restored));
+    REQUIRE(io::saveDocument(io::serializeScene(restored), loaded, "project.tmesh"));
+    REQUIRE(io::loadProject("project.tmesh", restored, &loaded, &discarded));
+    REQUIRE(loaded.redo(restored) && restored.objects.size() == 3);
+
+    // Failed preflight must leave the last complete file readable.
+    restored.activeObject()->baseMesh.faces[0].verts[0] = UINT32_MAX;
+    REQUIRE(!io::saveProject(restored, "project.tmesh"));
+    REQUIRE(io::loadProject("project.tmesh", restored));
+    REQUIRE(restored.objects.size() == 2);
+    std::ofstream("broken.tmesh", std::ios::binary) << "TMSH";
+    REQUIRE(!io::loadProject("broken.tmesh", restored));
+    REQUIRE(restored.objects.size() == 2);
+    History tiny(128, 32);
+    tiny.push(restored, "oversize");
+    REQUIRE(tiny.memoryUsageBytes() <= 32);
+}
+
+static void transformAndCancel() {
+    for (float scale : {.01f, .1f, 2.f}) {
+        Scene s, copy;
+        s.setObjectTransform(1, {}, {}, {scale, scale, scale});
+        auto old = s.activeObject()->baseMesh.bounds().size().y;
+        REQUIRE(s.beginSession(ModalOpType::Extrude, AxisLock::Free));
+        REQUIRE(s.updateModalOpSession(.4f, 0, 0, false, AxisLock::Free));
+        REQUIRE(std::abs((s.activeObject()->baseMesh.bounds().size().y - old) * scale - .4f) < 1e-5f);
+        auto bytes = io::serializeScene(s);
+        REQUIRE(io::deserializeScene(bytes.data(), bytes.size(), copy));
+        REQUIRE(copy.activeObject()->baseMesh.faces.size() == 6 && !copy.session.active);
+        REQUIRE(s.session.active && s.cancelSession());
+        REQUIRE(s.activeObject()->baseMesh.faces.size() == 6);
+    }
+    for (int op = 0; op < 3; op++) {
+        Scene s;
+        auto child = s.addPrimitive(PrimitiveType::Cube, "Child", {4, 1, 0});
+        REQUIRE(s.setObjectTransform(1, {2, 1, 0}, {}, {2, 2, 2}));
+        REQUIRE(s.setParent(child, 1, true));
+        auto before = s.worldMatrix(child);
+        REQUIRE(op == 0   ? s.deleteObject(1)
+                : op == 1 ? s.applyTransforms(1)
+                          : s.setOrigin(1, OriginMode::BottomCenter));
+        for (auto &v : s.findObject(child)->baseMesh.vertices)
+            REQUIRE((before.transformPoint(v.pos) - s.worldMatrix(child).transformPoint(v.pos)).length() <
+                    1e-5f);
+    }
+    Scene s;
+    s.setObjectTransform(1, {2, 0, 0}, {}, {1, 1, 1});
+    s.selectMode = SelectMode::Object;
+    s.pivotMode = PivotMode::WorldOrigin;
+    s.ensureEvaluated(1);
+    auto generation = s.activeObject()->evalVersion;
+    REQUIRE(s.beginSession(ModalOpType::Rotate, AxisLock::Y));
+    REQUIRE(s.updateTransformSession({}, 90, 1, false, 0, 0));
+    REQUIRE((s.worldMatrix(1).transformPoint({}) - Vec3{0, 0, -2}).length() < 1e-5f);
+    REQUIRE(s.cancelSession());
+    s.ensureEvaluated(1);
+    REQUIRE(s.activeObject()->evalVersion == generation);
+    REQUIRE(!s.beginSession(ModalOpType::Extrude, AxisLock::Free));
+    s.selectMode = SelectMode::Edge;
+    REQUIRE(!s.beginSession(ModalOpType::LoopCut, AxisLock::Free));
+    s.setObjectTransform(1, {2, 1, 0}, {0, 45, 0}, {2, 1, 1});
+    auto child = s.addPrimitive(PrimitiveType::Cube, "Child");
+    REQUIRE(!s.setParent(child, 1, true));
+    REQUIRE(!s.findObject(child)->parentId);
+}
+
+static void dependencies() {
+    Scene scene;
+    auto b = scene.addPrimitive(PrimitiveType::Cube, "B", {.25f, .5f, 0});
+    auto c = scene.addPrimitive(PrimitiveType::Cube, "C", {.5f, .5f, 0});
+    auto m = scene.addModifier(1, ModifierType::Boolean);
+    scene.findModifier(1, m)->booleanTargetObjectId = b;
+    m = scene.addModifier(b, ModifierType::Boolean);
+    scene.findModifier(b, m)->booleanTargetObjectId = c;
+    REQUIRE(!scene.validBooleanTarget(c, 1));
+    REQUIRE(std::abs(scene.ensureEvaluated(1).signedVolume() - .75) < 1e-5);
+    scene.setObjectTransform(c, {5, .5f, 0}, {}, {1, 1, 1});
+    REQUIRE(std::abs(scene.ensureEvaluated(1).signedVolume() - .25) < 1e-5);
+    REQUIRE(!scene.applyTransforms(1));
+    scene.findObject(b)->locked = true;
+    REQUIRE(!scene.deleteObject(b) && !scene.addModifier(b, ModifierType::Array));
+    scene.findObject(b)->locked = false;
+    scene.findModifier(b, m)->enabled = false;
+    REQUIRE(!scene.applyModifier(b, m));
+    Scene tree;
+    for (unsigned i = 2; i <= 65; ++i) {
+        tree.addPrimitive(PrimitiveType::Cube, "child", {1, 0, 0});
+        REQUIRE(tree.setParent(i, i - 1, false));
+    }
+    REQUIRE(!tree.setParent(1, 65, false));
+    REQUIRE(std::abs(tree.worldMatrix(65).transformPoint({}).x - 64) < 1e-4);
+}
+
+static void exchange() {
+    Scene s, t;
+    s.activeObject()->visible = false;
+    REQUIRE(!io::exportOBJ(s, "empty.obj") && !io::exportGLB(s, "empty.glb") &&
+            !io::exportSTL(s, "empty.stl"));
+    s.activeObject()->visible = true;
+    std::filesystem::create_directories("blocked.mtl");
+    REQUIRE(!io::exportOBJ(s, "blocked.obj"));
+    REQUIRE(!io::importModel("broken.tmesh", s, false));
+    REQUIRE(s.objects.size() == 1);
+    s.activeObject()->scale = {-.02f, .02f, .02f};
+    REQUIRE(io::exportSTL(s, "print.stl", true));
+    std::ifstream file("print.stl", std::ios::binary);
+    file.seekg(96);
+    float x = 0;
+    file.read(reinterpret_cast<char *>(&x), 4);
+    REQUIRE(std::abs(std::abs(x) - 10.f) < 1e-5);
+    REQUIRE(io::importSTL("print.stl", t, false));
+    REQUIRE(std::abs(t.activeObject()->baseMesh.bounds().size().x - .02f) < 1e-6);
+    REQUIRE(io::exportOBJ(s, "reflection.obj"));
+    REQUIRE(io::importOBJ("reflection.obj", t, false));
+    REQUIRE(t.activeObject()->baseMesh.signedVolume() > 0);
+    auto &mesh = s.activeObject()->baseMesh;
+    mesh.projectUVs(UVProjection::Box, 1);
+    auto split = mesh.buildSplitRenderMesh();
+    for (size_t i = 0; i < split.indices.size(); i += 3) {
+        Vec2 a = split.vertices[split.indices[i]].uv;
+        REQUIRE(std::abs((split.vertices[split.indices[i + 1]].uv - a)
+                             .cross(split.vertices[split.indices[i + 2]].uv - a)) > 1e-6f);
+    }
+    s.activeObject()->markDirty();
+    REQUIRE(io::exportGLB(s, "seams.glb"));
+    REQUIRE(io::importGLB("seams.glb", t, false));
+    REQUIRE(t.activeObject()->baseMesh.vertices.size() == 8);
+    REQUIRE(t.activeObject()->baseMesh.buildSplitRenderMesh().vertices.size() == 24);
+    auto m = makeCube();
+    std::reverse(m.faces[0].verts.begin(), m.faces[0].verts.end());
+    m.markTopologyDirty();
+    REQUIRE(!m.diagnose().watertight);
+}
+
+int main() {
+    durableProjects();
+    transformAndCancel();
+    dependencies();
+    exchange();
+}

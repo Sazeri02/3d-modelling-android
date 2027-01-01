@@ -1,3 +1,4 @@
+#include <bit>
 #include "thumbmesh/mesh.hpp"
 
 #include <algorithm>
@@ -373,8 +374,9 @@ SplitRenderMesh Mesh::buildSplitRenderMesh() const {
         uint32_t vert;
         int32_t nx, ny, nz;
         int32_t uq, vq;
+        std::array<float,4> tangent;
         bool operator==(const CornerKey& o) const {
-            return vert == o.vert && nx == o.nx && ny == o.ny && nz == o.nz && uq == o.uq && vq == o.vq;
+            return vert == o.vert && nx == o.nx && ny == o.ny && nz == o.nz && uq == o.uq && vq == o.vq && tangent==o.tangent;
         }
     };
     struct CornerKeyHash {
@@ -399,24 +401,18 @@ SplitRenderMesh Mesh::buildSplitRenderMesh() const {
         if (incFaces.size() <= 1) return fn;
 
         Vec3 accum = fn;
-        for (uint32_t ofi : incFaces) {
-            if (ofi == fi) continue;
-            if (!smoothShading && !faces[ofi].smooth) continue;
-            if (fn.dot(fNormals[ofi]) < cosThresh) continue;
-            // If fi and ofi share an explicit sharp edge, do not blend across it
-            bool blockedBySharp = false;
+        std::vector<uint32_t> fan{fi};
+        for (size_t i=0; i<fan.size(); ++i) {
             for (uint32_t ei : vertexEdges(vi)) {
                 const auto& e = edgesCache_[ei];
-                if (!e.sharp) continue;
-                bool hasF = false, hasO = false;
-                for (uint32_t ef : e.faces) {
-                    if (ef == fi) hasF = true;
-                    if (ef == ofi) hasO = true;
-                }
-                if (hasF && hasO) { blockedBySharp = true; break; }
-            }
-            if (!blockedBySharp) {
-                accum += fNormals[ofi];
+                if (e.sharp || e.faces.size()!=2) continue;
+                if (e.faces[0]!=fan[i] && e.faces[1]!=fan[i]) continue;
+                const auto other = e.faces[0]==fan[i] ? e.faces[1] : e.faces[0];
+                if (!smoothShading && !faces[other].smooth) continue;
+                if (fNormals[fan[i]].dot(fNormals[other]) < cosThresh) continue;
+                if (std::find(fan.begin(), fan.end(), other)!=fan.end()) continue;
+                fan.push_back(other);
+                accum += fNormals[other];
             }
         }
         return accum.normalized(fn);
@@ -429,21 +425,47 @@ SplitRenderMesh Mesh::buildSplitRenderMesh() const {
     res.triFaceIndex.reserve(tris.size());
     res.triMaterialIndex.reserve(tris.size());
 
+    // Generated side walls often inherit identical UVs on both rings.
+    // Give the entire face one local chart if any of its triangles collapses.
+    std::vector<bool> needsChart(faces.size());
+    for (const auto& tri : tris) {
+        const auto& face = faces[tri.faceIndex];
+        if (face.corners.size() == face.verts.size()) continue;
+        auto ab = vertices[tri.v1].uv - vertices[tri.v0].uv;
+        auto ac = vertices[tri.v2].uv - vertices[tri.v0].uv;
+        if (std::abs(ab.x*ac.y - ab.y*ac.x) < 1e-12f) needsChart[tri.faceIndex] = true;
+    }
     auto getCornerIdx = [&](uint32_t fi, uint32_t vi) -> uint32_t {
         Vec3 cn = computeCornerNormal(fi, vi);
         Vec2 uv = vertices[vi].uv;
+        Vec4 tangent{0,0,0,0};
+        const auto& face = faces[fi];
+        if (face.corners.size() == face.verts.size()) {
+            auto index = std::find(face.verts.begin(), face.verts.end(), vi) - face.verts.begin();
+            const auto& corner = face.corners[index];
+            uv = corner.uv;
+            tangent = corner.tangent;
+            if (corner.normal.lengthSq() > 1e-12f) cn = corner.normal.normalized();
+        } else if (needsChart[fi]) {
+            Vec3 n = fNormals[fi];
+            Vec3 x = (vertices[face.verts[1]].pos - vertices[face.verts[0]].pos).normalized();
+            Vec3 y = n.cross(x).normalized();
+            Vec3 d = vertices[vi].pos - vertices[face.verts[0]].pos;
+            uv = {d.dot(x), d.dot(y)};
+        }
         CornerKey key{
             vi,
-            static_cast<int32_t>(std::lround(cn.x * 1000.0f)),
-            static_cast<int32_t>(std::lround(cn.y * 1000.0f)),
-            static_cast<int32_t>(std::lround(cn.z * 1000.0f)),
-            static_cast<int32_t>(std::lround(uv.x * 10000.0f)),
-            static_cast<int32_t>(std::lround(uv.y * 10000.0f))
+            std::bit_cast<int32_t>(cn.x),
+            std::bit_cast<int32_t>(cn.y),
+            std::bit_cast<int32_t>(cn.z),
+            std::bit_cast<int32_t>(uv.x),
+            std::bit_cast<int32_t>(uv.y),
+            {tangent.x,tangent.y,tangent.z,tangent.w}
         };
         auto it = vertPool.find(key);
         if (it != vertPool.end()) return it->second;
         uint32_t idx = static_cast<uint32_t>(res.vertices.size());
-        res.vertices.push_back({vertices[vi].pos, cn, uv, vi});
+        res.vertices.push_back({vertices[vi].pos, cn, uv, vi, tangent});
         vertPool.emplace(key, idx);
         return idx;
     };
@@ -882,6 +904,26 @@ void Mesh::projectUVs(UVProjection mode, float scale) {
                 break;
             }
         }
+    }
+    for (auto& face : faces) {
+        face.corners.resize(face.verts.size());
+        const Vec3 n = face.normal;
+        float lo = s, hi = 0;
+        for (size_t i=0; i<face.verts.size(); ++i) {
+            auto& uv = face.corners[i].uv;
+            const auto& vertex = vertices[face.verts[i]];
+            uv = vertex.uv;
+            if (mode == UVProjection::Box) {
+                Vec3 d = (vertex.pos-c)/maxExt;
+                int axis = std::abs(n.x)>std::abs(n.y) ? 0 : 1;
+                if (std::abs(n.z)>std::abs(n[axis])) axis=2;
+                uv = {(d[(axis+1)%3]+.5f)*s, (d[(axis+2)%3]+.5f)*s};
+            }
+            lo = std::min(lo,uv.x);
+            hi = std::max(hi,uv.x);
+        }
+        if ((mode == UVProjection::Spherical || mode == UVProjection::Cylindrical) && hi-lo>s*.5f)
+            for (auto& corner : face.corners) if (corner.uv.x < s*.5f) corner.uv.x += s;
     }
     ++geometryVersion_;
 }

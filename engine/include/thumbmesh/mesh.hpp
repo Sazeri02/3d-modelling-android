@@ -57,12 +57,20 @@ struct Vertex {
     bool selected = false;
 };
 
+// A topological vertex may have different attributes on each side of a seam.
+struct Corner {
+    Vec2 uv;
+    Vec3 normal{}; // zero requests a normal computed from connected smooth faces
+    Vec4 tangent{0,0,0,0};
+};
+
 struct Face {
     std::vector<uint32_t> verts; // CCW winding, >= 3 verts (quads/n-gons supported natively)
     uint32_t materialIndex = 0;
     Vec3 normal{0.0f, 1.0f, 0.0f};
     bool smooth = false;
     bool selected = false;
+    std::vector<Corner> corners;
     uint32_t sourceFaceId = UINT32_MAX; // tracks provenance through modifiers for selection highlight
 };
 
@@ -86,6 +94,7 @@ struct SplitRenderVertex {
     Vec3 normal{0.0f, 1.0f, 0.0f};
     Vec2 uv{0.0f, 0.0f};
     uint32_t sourceVertex = 0;
+    Vec4 tangent{0,0,0,0};
 };
 
 struct SplitRenderMesh {

@@ -22,6 +22,7 @@ enum class ShadingMode : int {
 };
 
 struct CameraState {
+    float aspect = 1.f;
     tmesh::Vec3 target{0.0f, 0.5f, 0.0f};
     float yawRad = 0.62f;
     float pitchRad = 0.42f;
@@ -64,6 +65,7 @@ struct CachedObjectGL {
     GLuint wireVbo = 0;
     GLsizei wireVertCount = 0;
 
+    std::vector<uint32_t> materials;
     uint64_t versionHash = 0;
     tmesh::Mat4 worldMatrix = tmesh::Mat4::identity();
 };
@@ -73,6 +75,7 @@ public:
     CameraState camera;
     ShadingMode shadingMode = ShadingMode::PBR;
     bool showGrid = true;
+    float gridStep = 0.25f;
     bool showWireOverlay = true;
     bool showBackfaces = false;
     tmesh::AxisLock activeAxisGuide = tmesh::AxisLock::Free;
@@ -131,6 +134,7 @@ private:
     GLint uGridVP_ = -1;
     GLint uGridVPInv_ = -1;
     GLint uGridEyePos_ = -1;
+    GLint uGridStep_ = -1;
     GLint uGridOrtho_ = -1;
 
     GLint uSurfVP_ = -1;
