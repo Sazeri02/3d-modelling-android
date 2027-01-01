@@ -11,7 +11,7 @@ models = (kotlin / 'Models.kt').read_text()
 headers = '\n'.join(path.read_text() for path in (root / 'engine/include/thumbmesh').glob('*.hpp'))
 headers += (cpp / 'renderer.hpp').read_text()
 types = dict(Int='jint', Float='jfloat', Boolean='jboolean', Long='jlong', String='jstring',
-             FloatArray='jfloatArray', Unit='void')
+             FloatArray='jfloatArray', IntArray='jintArray', Unit='void')
 
 expected = {}
 for name, args, result in re.findall(r'external fun (\w+)\(([^)]*)\)(?:\s*:\s*(\w+))?', api):

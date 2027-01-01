@@ -5,6 +5,8 @@
 #include "thumbmesh/ops.hpp"
 #include "thumbmesh/picking.hpp"
 #include "thumbmesh/scene.hpp"
+#include "thumbmesh/surface.hpp"
+#include <new>
 
 #include <jni.h>
 #include <algorithm>
@@ -932,14 +934,22 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeApplyTransforms(JNIEnv*, jobje
 JNIEXPORT jint JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRepairMesh(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    if (g_scene.session.active) return 0;
     auto* o = g_scene.activeObject();
-    if (!o || o->locked) return 0;
-    uint32_t fixed = o->baseMesh.repair();
-    auto r = ops::recalculateNormalsOutside(o->baseMesh);
+    if (!o || o->locked || g_scene.session.active) return -1;
+    // The report describes evaluated geometry. Do not repair an unrelated
+    // base mesh or publish a partly cleaned result when nesting is ambiguous.
+    if (!o->modifiers.empty()) return -2;
+    Mesh candidate = o->baseMesh;
+    uint32_t fixed = candidate.repair();
+    auto r = ops::recalculateNormalsOutside(candidate);
+    if (!r.ok || candidate.faces.empty()) return -1;
+    fixed += r.affectedCount;
+    if (!fixed && candidate.vertices.size() != o->baseMesh.vertices.size()) ++fixed;
+    if (!fixed) return 0;
+    o->baseMesh = std::move(candidate);
     g_scene.markObjectAndDependentsDirty(o->id);
     checkpoint("Repair Mesh");
-    return static_cast<jint>(fixed + r.affectedCount);
+    return static_cast<jint>(fixed);
 }
 
 // --- Direct & Pro Modeling Operations ---
@@ -1584,6 +1594,52 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
 }
 
 // --- File I/O ---
+
+// Snapshot topology only. Inspection never holds the renderer lock while it
+// builds the spatial index or checks containment, and never mutates the scene.
+static SurfaceReport inspectActiveSurface(jint id, jlong expectedRevision) {
+    static std::mutex inspection;
+    std::lock_guard<std::mutex> oneAtATime(inspection);
+    Mesh snapshot;
+    uint64_t generation;
+    auto current = [&]() -> const SceneObject* {
+        auto* object = g_scene.activeObject();
+        if (!object || object->id != static_cast<uint32_t>(id) || g_scene.session.active ||
+            g_revision != static_cast<uint64_t>(expectedRevision)) return nullptr;
+        return object;
+    };
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        const auto* object = current();
+        if (!object) return {SurfaceStatus::Changed};
+        const auto& mesh = g_scene.ensureEvaluated(object->id);
+        generation = object->evalVersion;
+        if (mesh.evaluationFailed) return {SurfaceStatus::Incomplete};
+        if (!withinSurfaceLimits(mesh)) return {SurfaceStatus::Limit};
+        snapshot.vertices = mesh.vertices;
+        snapshot.faces.reserve(mesh.faces.size());
+        for (auto& f : mesh.faces) snapshot.faces.emplace_back().verts = f.verts;
+    }
+    auto result = inspectSurface(snapshot);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const auto* object = current();
+    if (!object || object->evalVersion != generation) return {SurfaceStatus::Changed};
+    return result;
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeInspectSurface(JNIEnv* env, jobject, jint id, jlong revision) {
+    SurfaceReport result;
+    try {
+        result = inspectActiveSurface(id, revision);
+    } catch (const std::bad_alloc&) {
+        result.status = SurfaceStatus::Limit;
+    }
+    const jint fields[] = {jint(result.status), jint(result.first), jint(result.second), jint(result.shells)};
+    jintArray out = env->NewIntArray(4);
+    if (out) env->SetIntArrayRegion(out, 0, 4, fields);
+    return out;
+}
 
 JNIEXPORT jlong JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeDocumentRevision(JNIEnv*, jobject) {

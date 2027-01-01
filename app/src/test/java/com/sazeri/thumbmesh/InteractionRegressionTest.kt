@@ -6,6 +6,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InteractionRegressionTest {
+    @Test fun unknownOrIncompleteSurfaceReportsNeverPass() {
+        for (fields in listOf(intArrayOf(), intArrayOf(1), intArrayOf(1,0,0,0),
+            intArrayOf(1,0,0,-1), intArrayOf(99,0,0,1))) {
+            assertEquals(SurfaceStatus.Incomplete, SurfaceReport.parse(fields).status)
+        }
+        assertEquals(SurfaceReport(SurfaceStatus.Contact, 3, 7), SurfaceReport.parse(intArrayOf(6,3,7,0)))
+    }
+
     @Test fun smallBevelReadoutAndScrubbingPreserveWidth() {
         val start = ModalOpState(ModalOpKind.Bevel, 0.0003f, 0.5f, 2, false)
         assertEquals(start.primary, GestureController.modalValue(start, 0f, SnapSettings()), 0f)

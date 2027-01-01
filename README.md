@@ -8,7 +8,7 @@ Open a template or create a project in the gallery. Pick an object, vertex, edge
 
 Scroll the toolbar for framing, pivot controls and shortcuts. In short windows, tap **Views** in the dock for snapping and camera controls. On narrow screens, the file menu also contains shading and wireframe controls. In the object inspector, enter position in metres, rotation in degrees and dimensionless scale. World dimensions show the evaluated bounding box. A transform with shear that cannot be expressed by the document's local translation, rotation and scale fields is refused. Apply live modifiers before freezing transforms or moving an origin. Check the result before deleting a Boolean operand.
 
-Enter lengths in metres or add `cm` or `mm`. Rotation accepts degrees and `rad`. Scale and fractional controls accept percentages. Numeric fields recognize decimal commas and Arabic digits. Arabic translations cover the main tool dock, viewport actions and common controls. Some dialogs and commands remain English.
+Enter lengths in metres or add `cm` or `mm`. Rotation accepts degrees and `rad`. Scale and fractional controls accept percentages. Numeric fields recognize decimal commas and Arabic digits. Arabic translations cover the main tool dock, viewport actions, gallery, modifier controls, surface reports and common controls. Some dialogs and commands remain English.
 
 Use **Move snap** in the scrolling toolbar to switch between increments, a fixed world grid and features of other visible objects. A vertex, midpoint or edge target must be reachable under the active axis constraint. The live readout identifies the acquired target. The Snap control toggles snapping. Precise numeric entry bypasses snapping.
 
@@ -19,7 +19,9 @@ The viewport supports a keyboard, mouse wheel and finer stylus picking. With vie
 * Use an editable `.tmesh` backup for another device. In the gallery choose **Back up**, then select a destination. Restore imports a separate copy. Trash is private to this app. App removal can delete projects, previous saves and trash.
 * Autosave follows committed changes after a short delay. A live preview is excluded. Save before leaving or sharing important work. A process killed before a successful write can lose recent edits.
 * Current documents include history and a checksum. Retain original copies before upgrading. Earlier app versions cannot read the new format. Legacy stale history may be discarded when it does not match the saved scene. A failed open offers recovery from the previous local save when available.
-* A closed-edge result is a topology check. Volume is an estimate. Intersections, shell containment, print tolerances and wall thickness require independent verification.
+* For a deeper check, select one object and open **Scene → Inspector → Check surface**. The report checks the evaluated mesh, including its modifier stack. It reports one problem at a time. Face numbers refer to the evaluated geometry and can change after an edit. Recheck after making corrections.
+* An open boundary can be intentional. For incorrect winding, try **Recalculate Outside**. For intersecting faces, inspect the reported pair and adjust the geometry. Repair cleans the base mesh and can refuse an ambiguous case. If modifiers are active, back up before removing or applying them.
+* The inspection is limited to 65,536 triangles per object, with additional limits on complex polygons, shell counts and intersection work. An incomplete result does not validate the object. The volume estimate appears after the check passes. Separate objects, wall thickness, print tolerances and fit require independent verification.
 
 A modifier budget warning means the viewport is showing an incomplete result. Reduce array counts or subdivision levels, or disable an expensive stack. Save a project copy before applying changes. Blocked stacks can be reopened and adjusted. Hidden Boolean operands still need memory.
 

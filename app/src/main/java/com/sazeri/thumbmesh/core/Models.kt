@@ -438,3 +438,33 @@ data class RadialAction(
     val label: String,
     val accentHex: Long = 0xFF34D3FF
 )
+
+enum class SurfaceStatus(val code: Int, val problem: Boolean) {
+    Incomplete(0, false),
+    Clear(1, false),
+    Open(2, true),
+    BadEdge(3, true),
+    SplitFan(4, true),
+    Degenerate(5, true),
+    Contact(6, true),
+    Winding(7, true),
+    Limit(8, false),
+    Changed(9, false)
+}
+
+data class SurfaceReport(
+    val status: SurfaceStatus,
+    val first: Int = 0,
+    val second: Int = 0,
+    val shells: Int = 0
+) {
+    companion object {
+        fun parse(fields: IntArray): SurfaceReport {
+            val unknown = SurfaceReport(SurfaceStatus.Incomplete)
+            if (fields.size != 4 || fields.any { it < 0 }) return unknown
+            val status = SurfaceStatus.entries.firstOrNull { it.code == fields[0] } ?: return unknown
+            if (status == SurfaceStatus.Clear && fields[3] == 0) return unknown
+            return SurfaceReport(status, fields[1], fields[2], fields[3])
+        }
+    }
+}

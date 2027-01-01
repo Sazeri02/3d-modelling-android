@@ -143,6 +143,7 @@ object NativeEngine {
     external fun nativeDeleteMaterial(matIdx: Int): Boolean
 
     // Summary & File I/O
+    external fun nativeInspectSurface(id: Int, revision: Long): IntArray
     external fun nativeGetSceneSummary(): String
     external fun nativeDocumentRevision(): Long
     external fun nativeSaveProject(path: String): Boolean

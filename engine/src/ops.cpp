@@ -1,5 +1,6 @@
 #include "thumbmesh/modifiers.hpp"
 #include "thumbmesh/ops.hpp"
+#include "thumbmesh/surface.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -2424,10 +2425,15 @@ OpResult flipNormals(Mesh& mesh) {
     return {count > 0, count, "Flipped normals"};
 }
 
-OpResult recalculateNormalsOutside(Mesh& mesh) {
+OpResult recalculateNormalsOutside(Mesh& original) {
+    Mesh mesh = original;
+    size_t componentCount = 0;
     if (mesh.faces.empty()) return {false, 0, "Empty mesh"};
     mesh.ensureTopology();
 
+    const auto& edges = mesh.edges();
+    const bool closed = std::all_of(edges.begin(),edges.end(),
+            [](const DerivedEdge& edge) { return edge.faces.size()==2; });
     size_t nF = mesh.faces.size();
     std::vector<bool> visited(nF, false);
     uint32_t flippedCount = 0;
@@ -2445,6 +2451,7 @@ OpResult recalculateNormalsOutside(Mesh& mesh) {
 
     for (uint32_t seed = 0; seed < static_cast<uint32_t>(nF); ++seed) {
         if (visited[seed]) continue;
+        ++componentCount;
         std::vector<uint32_t> component;
         std::queue<uint32_t> q;
         visited[seed] = true;
@@ -2473,7 +2480,8 @@ OpResult recalculateNormalsOutside(Mesh& mesh) {
             }
         }
 
-        // Compute component signed volume; if negative, invert entire component so normals point outward!
+        if (closed && component.size() != mesh.faces.size()) continue;
+        // Compute the signed volume relative to this component.
         double compVol = 0.0;
         Vec3 compCenter{};
         size_t vCnt = 0;
@@ -2492,22 +2500,9 @@ OpResult recalculateNormalsOutside(Mesh& mesh) {
                 compVol += static_cast<double>(a.dot(b.cross(c))) / 6.0;
             }
         }
-        // A point on this shell is inside an odd number of other shells
-        // exactly when the shell bounds a cavity.
-        bool cavity = false;
-        if (component.size() < mesh.faces.size()) {
-            std::unordered_set<uint32_t> own(component.begin(), component.end());
-            Ray ray{mesh.vertices[mesh.faces[component.front()].verts.front()].pos,
-                    Vec3{1.f, 0.347983f, 0.736531f}.normalized()};
-            for (const auto& t : mesh.triangulate()) {
-                if (own.count(t.faceIndex)) continue;
-                float distance;
-                Vec3 hit;
-                if (rayTriangleIntersect(ray, mesh.vertices[t.v0].pos, mesh.vertices[t.v1].pos,
-                                         mesh.vertices[t.v2].pos, distance, hit)) cavity = !cavity;
-            }
-        }
-        if (cavity ? compVol > 0 : compVol < 0) {
+        // A single component can be oriented by signed volume alone.
+        // For nested closed surfaces, orientation is resolved together below.
+        if (compVol < 0) {
             for (uint32_t fi : component) {
                 mesh.faces[fi].reverseWinding();
             }
@@ -2516,7 +2511,12 @@ OpResult recalculateNormalsOutside(Mesh& mesh) {
     }
 
     mesh.markTopologyDirty();
+    if (componentCount > 1 && closed) {
+        if (!orientClosedShells(mesh,flippedCount))
+            return {false,0,"Cannot resolve shell nesting. Check the surface first."};
+    }
     mesh.recomputeNormals();
+    original = std::move(mesh);
     return {true, flippedCount, "Recalculated normals outside"};
 }
 

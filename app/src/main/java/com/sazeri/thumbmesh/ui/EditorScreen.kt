@@ -356,8 +356,14 @@ fun EditorScreen(
                 "separate" -> if (NativeEngine.nativeSeparateSelection() != 0) "Separated to new object" else "Select subset of faces"
                 "dup_faces" -> if (NativeEngine.nativeDuplicateFaces()) "Duplicated faces" else "Select faces first"
                 "flip_normals" -> if (NativeEngine.nativeFlipNormals()) "Flipped normals" else "No faces"
-                "recalc_normals" -> if (NativeEngine.nativeRecalculateNormals()) "Normals recalculated outside" else "No faces"
-                "repair" -> "Repaired (${NativeEngine.nativeRepairMesh()} fixes)"
+                "recalc_normals" -> context.getString(if (NativeEngine.nativeRecalculateNormals())
+                    R.string.normals_updated else R.string.surface_no_change)
+                "repair" -> context.getString(when (NativeEngine.nativeRepairMesh()) {
+                    -2 -> R.string.surface_live_stack
+                    -1 -> R.string.surface_no_change
+                    0 -> R.string.surface_no_fixes
+                    else -> R.string.surface_repaired
+                })
                 "crease_full" -> if (NativeEngine.nativeSetEdgeCrease(1f)) "Set crease 1.0" else "Select edges first"
                 "crease_half" -> if (NativeEngine.nativeSetEdgeCrease(0.5f)) "Set crease 0.5" else "Select edges first"
                 "crease_clear" -> if (NativeEngine.nativeSetEdgeCrease(0f)) "Cleared crease" else "Select edges first"
@@ -735,6 +741,7 @@ fun EditorScreen(
 
             if (showOutliner) {
                 OutlinerSheet(
+                    revision = summary.revision,
                     objects = summary.objects,
                     activeObjectId = summary.activeObjectId,
                     diagnostics = summary.diagnostics,

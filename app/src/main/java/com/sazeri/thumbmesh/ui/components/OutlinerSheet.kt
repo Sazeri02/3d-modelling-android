@@ -62,6 +62,7 @@ fun OutlinerSheet(
     objects: List<SceneObjectDto>,
     activeObjectId: Int,
     diagnostics: MeshDiagnosticsDto,
+    revision: Long,
     onSelect: (Int) -> Unit,
     onRename: (Int, String) -> Unit,
     onToggleVisible: (SceneObjectDto) -> Unit,
@@ -115,7 +116,7 @@ fun OutlinerSheet(
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            listOf("Hierarchy", "Inspector").forEachIndexed { idx, lbl ->
+            listOf(stringResource(R.string.hierarchy_tab), stringResource(R.string.inspect_tab)).forEachIndexed { idx, lbl ->
                 val sel = tab == idx
                 Text(
                     text = lbl,
@@ -127,8 +128,10 @@ fun OutlinerSheet(
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (sel) StudioColors.AccentCyan else Color.Transparent)
-                        .clickable { tab = idx }
-                        .padding(vertical = 6.dp)
+                        .heightIn(min = 48.dp)
+                        .semantics { selected = sel }
+                        .clickable(role = androidx.compose.ui.semantics.Role.Tab) { tab = idx }
+                        .padding(vertical = 14.dp)
                 )
             }
         }
@@ -226,8 +229,9 @@ fun OutlinerSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("World dimensions   %.5g × %.5g × %.5g m".format(diagnostics.sizeX, diagnostics.sizeY, diagnostics.sizeZ),
+                Text(stringResource(R.string.surface_dimensions, diagnostics.sizeX, diagnostics.sizeY, diagnostics.sizeZ),
                     color = StudioColors.TextPrimary, fontSize = 12.sp)
+                SurfaceInspection(active.id, revision, diagnostics, onRepairMesh)
                 if (transformDialog) {
                     val initial = listOf(active.posX, active.posY, active.posZ, active.rotX, active.rotY,
                         active.rotZ, active.scaleX, active.scaleY, active.scaleZ)
@@ -319,40 +323,6 @@ fun OutlinerSheet(
                         onValueChange = { onSetSmoothShading(true, it) },
                         valueRange = 5f..120f
                     )
-                }
-
-                // Mesh Diagnostics Health Card
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(StudioColors.BgDeep)
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = when {
-                                diagnostics.watertight -> "Closed edges · intersections unchecked"
-                                diagnostics.manifold -> "Open Manifold (${diagnostics.boundaryEdges} open)"
-                                else -> "Non-Manifold Geometry"
-                            },
-                            color = when {
-                                diagnostics.watertight -> StudioColors.TextPrimary
-                                diagnostics.manifold -> StudioColors.AccentAmber
-                                else -> StudioColors.AccentRed
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${diagnostics.quads} quads · ${diagnostics.ngons} n-gons · Area ${ "%.5g".format(diagnostics.surfaceArea) } m² · Estimated volume ${if (diagnostics.watertight) "%.5g m³".format(diagnostics.volume) else "unverified"}",
-                            color = StudioColors.TextMuted,
-                            fontSize = 10.sp
-                        )
-                    }
-                    InspectorChip("Repair", onClick = onRepairMesh)
                 }
             }
         }

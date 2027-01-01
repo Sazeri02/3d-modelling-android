@@ -16,6 +16,7 @@ endif()
 
 add_library(thumbmesh_engine STATIC
     src/mesh.cpp
+    src/surface.cpp
     src/primitives.cpp
     src/ops.cpp
     src/modifiers.cpp
@@ -57,7 +58,7 @@ if (THUMBMESH_BUILD_TESTS)
     add_executable(thumbmesh_engine_tests tests/engine_tests.cpp)
     target_link_libraries(thumbmesh_engine_tests PRIVATE thumbmesh_engine)
     add_test(NAME thumbmesh_engine_tests COMMAND thumbmesh_engine_tests)
-    foreach(suite topology_sweep document_regressions picking_regressions exchange_regressions)
+    foreach(suite topology_sweep surface_regressions document_regressions picking_regressions exchange_regressions)
         add_executable(${suite} tests/${suite}.cpp)
         target_link_libraries(${suite} PRIVATE thumbmesh_engine)
         add_test(NAME ${suite} COMMAND ${suite})
