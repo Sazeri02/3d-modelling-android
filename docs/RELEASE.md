@@ -25,6 +25,12 @@ Work on copies. Keep an untouched, readable original and record the baseline obj
 
 Record cold and warm pick timings separately. Trace previews and saves on representative low- and high-memory hardware. Compare the same assets, devices and build type. Keep blocked operations visible and check that a failed operation leaves the previous document editable. Validate exports with an independent reader, a slicer for STL and the intended target engine for GLB.
 
+### Diagnostics and rollout evidence
+
+In the editor, choose **File and viewport → Diagnostic report**. Read the preview, save to a test document and verify that it contains exactly the reviewed text. Check cancellation and failed writes. Use a separate report after a controlled failed save, load or export. The counters restart with the app process and include refused requests and skipped duplicate saves. Do not infer fleet reliability, file quality or crash rates from this report.
+
+Before expanding a cohort, record its build IDs, device coverage, observation window and the owner reviewing Android vitals. Compare crash and ANR rates to the last stable cohort. Investigate new clusters and hold expansion for reproducible regressions. Reopen every saved calibration document and validate exported assets independently. Stop expansion on confirmed lost edits, unreadable saves or failed export validation. Record the incident, affected build and recovery outcome in the release log.
+
 ## 3. Sign and stage
 
 * Archive the commit, dependency inventory, QA records, APK, AAB and `app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip` under the immutable version code. Record their SHA-256 hashes. Keep a durable copy outside expiring CI storage.

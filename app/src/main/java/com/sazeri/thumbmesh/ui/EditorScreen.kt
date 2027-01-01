@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.sazeri.thumbmesh.R
 import com.sazeri.thumbmesh.core.modelValue
+import com.sazeri.thumbmesh.core.bakePlan
 import com.sazeri.thumbmesh.core.Quantity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -711,6 +712,18 @@ fun EditorScreen(
             }
 
             if (editingModifier != null) {
+                var confirming by remember(summary.activeObjectId, summary.revision, editingModifier.id) {
+                    mutableStateOf(false)
+                }
+                if (confirming) summary.bakePlan(editingModifier.id)?.let { plan ->
+                    com.sazeri.thumbmesh.ui.components.BakeDialog(plan, dismiss = { confirming = false }) {
+                        confirming = false
+                        checked(context.getString(R.string.modifier_applied), context.getString(R.string.modifier_apply_error)) {
+                            plan.allowed && NativeEngine.getSummary().bakePlan(plan.lastId) == plan &&
+                                NativeEngine.nativeApplyModifier(plan.lastId)
+                        }
+                    }
+                }
                 ModifierInspectorCard(
                     mod = editingModifier,
                     canMoveUp = editingModIdx > 0,
@@ -724,12 +737,7 @@ fun EditorScreen(
                     },
                     onToggle = { en -> editOrReport(context.getString(R.string.modifier_locked)) { NativeEngine.nativeToggleModifier(editingModifier.id, en) } },
                     onReorder = { delta -> editOrReport(context.getString(R.string.modifier_reorder_error)) { NativeEngine.nativeReorderModifier(editingModifier.id, delta) } },
-                    onApply = {
-                        val id = editingModifier.id
-                        checked(context.getString(R.string.modifier_applied), context.getString(R.string.modifier_apply_error)) {
-                            NativeEngine.nativeApplyModifier(id)
-                        }
-                    },
+                    onApply = { confirming = true },
                     onDelete = {
                         val id = editingModifier.id
                         var removed = false

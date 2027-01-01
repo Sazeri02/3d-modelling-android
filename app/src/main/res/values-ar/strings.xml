@@ -192,4 +192,25 @@
     <string name="weld_loss">العناصر التي ستُحذف من الشبكة الأساسية\nالرؤوس %1$d، الأوجه %2$d، الزوايا %3$d\nعلامات الحدة %4$d، الثنيات %5$d</string>
     <string name="extrude_unavailable">حدد حواف أو أوجه. جرّب محورًا آخر أو منطقة أصغر.</string>
     <string name="extrude_invalid">البثق غير صالح. استخدم مسافة غير صفرية واتجاهًا يُنشئ أوجهًا جانبية.</string>
+    <string name="report_title">تقرير التشخيص</string>
+    <string name="report_scope">راجع التقرير الكامل أدناه. يتضمن إمكانات الجهاز وأعداد الطلبات منذ تشغيل التطبيق. لا يشمل أسماء المشاريع أو بيانات النماذج أو السجلات. اختر حفظ لتحديد مكان تخزينه.</string>
+    <string name="report_saved">تم حفظ تقرير التشخيص</string>
+    <string name="report_failed">تعذر إنشاء التقرير أو حفظه</string>
+    <string name="export_glb">تصدير GLB (glTF 2.0)</string>
+    <string name="export_obj">تصدير OBJ وMTL</string>
+    <string name="export_stl">تصدير STL (ملليمتر)</string>
+    <string name="import_file">استيراد GLB أو glTF أو OBJ أو STL (مم)…</string>
+    <string name="file_shading">التظليل · %1$s</string>
+    <string name="show_wire">إظهار الهيكل السلكي</string>
+    <string name="hide_wire">إخفاء الهيكل السلكي</string>
+    <string name="show_grid">إظهار شبكة الأرضية</string>
+    <string name="hide_grid">إخفاء شبكة الأرضية</string>
+    <string name="show_backfaces">تمييز الأوجه الخلفية</string>
+    <string name="hide_backfaces">إخفاء لون الأوجه الخلفية</string>
+    <string name="bake_title">تطبيق هذه المعدّلات؟</string>
+    <string name="bake_explain">ستُطبق الخطوات بالترتيب وتُزال من القائمة. تبقى المعدّلات اللاحقة قابلة للتعديل.</string>
+    <string name="bake_blocked">عالج الخطوات المحددة قبل التطبيق. لن يتم تخطي أي خطوة.</string>
+    <string name="bake_disabled">%1$s · معطّل</string>
+    <string name="bake_missing">%1$s · حدد جسمًا آخر للعملية</string>
+    <string name="bake_step">%1$d. %2$s</string>
 </resources>

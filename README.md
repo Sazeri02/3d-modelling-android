@@ -20,6 +20,8 @@ Use **Move snap** in the scrolling toolbar to switch between increments, a fixed
 
 The viewport supports a keyboard, mouse wheel and finer stylus picking. With viewport focus, use the arrow keys to step through elements, F to frame the active object, Ctrl+A to select all, Ctrl+Z to undo, Ctrl+Shift+Z to redo and Esc to cancel. Activate the viewport with accessibility services to advance the selection.
 
+**Apply** in a modifier inspector lists every step that will become part of the base mesh. Resolve disabled modifiers or missing Boolean targets first. Steps following the chosen modifier stay editable. Undo restores the original stack.
+
 ## Protect your work
 
 * Use an editable `.tmesh` backup for another device. In the gallery choose **Back up**, then select a destination. Restore imports a separate copy. Trash is private to this app. App removal can delete projects, previous saves and trash.
@@ -30,6 +32,12 @@ The viewport supports a keyboard, mouse wheel and finer stylus picking. With vie
 * The inspection is limited to 65,536 triangles per object, with additional limits on complex polygons, shell counts and intersection work. An incomplete result does not validate the object. The volume estimate appears after the check passes. Separate objects, wall thickness, print tolerances and fit require independent verification.
 
 A modifier budget warning means the viewport is showing an incomplete result. Reduce array counts or subdivision levels, or disable an expensive stack. Save a project copy before applying changes. Blocked stacks can be reopened and adjusted. Hidden Boolean operands still need memory.
+
+## Save a diagnostic report
+
+Open **File and viewport → Diagnostic report** in the editor. Review the text and select **Save** to choose a destination in the Android document picker. The app sends nothing automatically. A cloud storage destination follows the provider’s sync settings.
+
+The report includes the app build number, Android API level, supported processor architecture, page size, memory class and the number of save, load and export requests and failures since the process started. Duplicate saves and rejected requests count. It excludes names, file paths, device identifiers, project contents and log text. A successful export request only reports that a file was generated.
 
 ## Exchange
 

@@ -62,6 +62,8 @@ fun TopBar(
     onSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showReport by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    DiagnosticsDialog(showReport) { showReport = false }
     var menuOpen by remember { mutableStateOf(false) }
     val config = androidx.compose.ui.platform.LocalConfiguration.current
     val narrow = config.screenWidthDp < 360 || (config.fontScale > 1.3f && config.screenWidthDp < 480)
@@ -140,23 +142,25 @@ fun TopBar(
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.save_project)) }, onClick = { menuOpen = false; onSave() })
-                DropdownMenuItem(text = { Text("Export GLB (glTF 2.0)") }, onClick = { menuOpen = false; onExportGLB() })
-                DropdownMenuItem(text = { Text("Export OBJ + MTL") }, onClick = { menuOpen = false; onExportOBJ() })
-                DropdownMenuItem(text = { Text("Export STL (millimeters)") }, onClick = { menuOpen = false; onExportSTL() })
-                DropdownMenuItem(text = { Text("Import GLB / glTF / OBJ / STL (mm)…") }, onClick = { menuOpen = false; onImportModel() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.export_glb)) }, onClick = { menuOpen = false; onExportGLB() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.export_obj)) }, onClick = { menuOpen = false; onExportOBJ() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.export_stl)) }, onClick = { menuOpen = false; onExportSTL() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.import_file)) }, onClick = { menuOpen = false; onImportModel() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.report_title)) },
+                    onClick = { menuOpen = false; showReport = true })
                 HorizontalDivider()
                 if (narrow) {
-                    DropdownMenuItem(text = { Text("Shading · ${shadingMode.label}") },
+                    DropdownMenuItem(text = { Text(stringResource(R.string.file_shading, shadingMode.label)) },
                         onClick = { menuOpen = false; onCycleShading() })
-                    DropdownMenuItem(text = { Text(if (wireOverlay) "Hide wireframe" else "Show wireframe") },
+                    DropdownMenuItem(text = { Text(stringResource(if (wireOverlay) R.string.hide_wire else R.string.show_wire)) },
                         onClick = { menuOpen = false; onToggleWire() })
                 }
                 DropdownMenuItem(
-                    text = { Text(if (showGrid) "Hide Ground Grid" else "Show Ground Grid") },
+                    text = { Text(stringResource(if (showGrid) R.string.hide_grid else R.string.show_grid)) },
                     onClick = { menuOpen = false; onToggleGrid() }
                 )
                 DropdownMenuItem(
-                    text = { Text(if (showBackfaces) "Hide Backface Tint" else "Highlight Backfaces") },
+                    text = { Text(stringResource(if (showBackfaces) R.string.hide_backfaces else R.string.show_backfaces)) },
                     onClick = { menuOpen = false; onToggleBackfaces() }
                 )
             }

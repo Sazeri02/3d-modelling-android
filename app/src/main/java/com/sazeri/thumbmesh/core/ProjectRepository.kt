@@ -79,7 +79,10 @@ class ProjectRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    fun saveCurrent(fileName: String): Boolean = synchronized(documents) {
+    fun saveCurrent(fileName: String): Boolean =
+        saveBound(fileName).also { Diagnostics.record(Diagnostics.Operation.SAVE, it) }
+
+    private fun saveBound(fileName: String): Boolean = synchronized(documents) {
         if (activeOwner !== owner || activeFile != fileName) return false
         val file = projectFile(fileName)
         // Duplicate lifecycle callbacks must not rotate the only good backup.
@@ -91,7 +94,10 @@ class ProjectRepository(private val context: Context) {
         true
     }
 
-    fun loadProject(fileName: String): Boolean = synchronized(documents) {
+    fun loadProject(fileName: String): Boolean =
+        loadAndBind(fileName).also { Diagnostics.record(Diagnostics.Operation.LOAD, it) }
+
+    private fun loadAndBind(fileName: String): Boolean = synchronized(documents) {
         val file = projectFile(fileName)
         if (!file.isFile || !NativeEngine.nativeLoadProject(file.absolutePath)) {
             if (activeFile == fileName) activeFile = null
@@ -221,7 +227,10 @@ class ProjectRepository(private val context: Context) {
     data class ExportResult(val file: File, val ext: String, val safeBaseName: String)
 
     /** Performs CPU/native 3D serialization to app cache; safe to call on Dispatchers.IO. */
-    fun exportToFile(fileName: String, title: String, format: String): ExportResult? = synchronized(documents) {
+    fun exportToFile(fileName: String, title: String, format: String): ExportResult? =
+        exportBound(fileName, title, format).also { Diagnostics.record(Diagnostics.Operation.EXPORT, it != null) }
+
+    private fun exportBound(fileName: String, title: String, format: String): ExportResult? = synchronized(documents) {
         if (activeOwner !== owner || activeFile != fileName) return null
         val safe = sanitizeFileName(title).removeSuffix(".tmesh").ifBlank { "thumbmesh_model" } + "_" + java.util.UUID.randomUUID().toString().take(8)
         val ext = when {

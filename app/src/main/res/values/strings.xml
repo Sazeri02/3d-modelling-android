@@ -192,4 +192,25 @@
     <string name="weld_loss">Base mesh reductions\nVertices %1$d · Faces %2$d · Corners %3$d\nSharp marks %4$d · Creases %5$d</string>
     <string name="extrude_unavailable">Select edges or faces. Try a different axis or a smaller region.</string>
     <string name="extrude_invalid">Invalid extrusion. Use a nonzero distance and a direction that creates side walls.</string>
+    <string name="report_title">Diagnostic report</string>
+    <string name="report_scope">Review the entire report below. It includes device capabilities and request counts since the app started. No project names, model data or logs are included. Save lets you choose where to store it.</string>
+    <string name="report_saved">Diagnostic report saved</string>
+    <string name="report_failed">Could not create or save the report</string>
+    <string name="export_glb">Export GLB (glTF 2.0)</string>
+    <string name="export_obj">Export OBJ + MTL</string>
+    <string name="export_stl">Export STL (millimeters)</string>
+    <string name="import_file">Import GLB / glTF / OBJ / STL (mm)…</string>
+    <string name="file_shading">Shading · %1$s</string>
+    <string name="show_wire">Show wireframe</string>
+    <string name="hide_wire">Hide wireframe</string>
+    <string name="show_grid">Show ground grid</string>
+    <string name="hide_grid">Hide ground grid</string>
+    <string name="show_backfaces">Highlight backfaces</string>
+    <string name="hide_backfaces">Hide backface tint</string>
+    <string name="bake_title">Apply these modifiers?</string>
+    <string name="bake_explain">These steps will be applied in order and removed from the stack. Later modifiers will stay editable.</string>
+    <string name="bake_blocked">Resolve the marked steps before applying. No steps will be skipped.</string>
+    <string name="bake_disabled">%1$s · Disabled</string>
+    <string name="bake_missing">%1$s · Select another object as the operand</string>
+    <string name="bake_step">%1$d. %2$s</string>
 </resources>

@@ -166,6 +166,74 @@ class DocumentTest {
         assertTrue(result.diagnostics.watertight)
     }
 
+    @Test fun reportContainsOnlyReviewedDeviceFieldsAndRequestTotals() {
+        val privateName = "Private model name Z880"
+        val file = requireNotNull(repo.createProject(privateName, 0))
+        val before = Diagnostics.snapshot().lineSequence().associate {
+            it.substringBefore('=') to it.substringAfter('=').toLong()
+        }
+        assertFalse(repo.loadProject("Z880missing.tmesh"))
+        assertFalse(repo.saveCurrent("Z880other.tmesh"))
+        assertNull(repo.exportToFile("Z880other.tmesh", privateName, "glb"))
+        val report = Diagnostics.report(target)
+        assertFalse(report.contains(privateName) || report.contains(file) || report.contains("Z880"))
+        val lines = report.trimEnd().lines()
+        assertEquals("ThumbMesh diagnostics v1", lines.first())
+        assertEquals(listOf("build", "android_api", "primary_supported_abi", "page_bytes",
+            "memory_class_mib", "scope", "save_requests", "save_failed", "load_requests",
+            "load_failed", "export_requests", "export_failed"), lines.drop(1).map { it.substringBefore('=') })
+        val fields = lines.drop(1).associate { it.substringBefore('=') to it.substringAfter('=') }
+        for ((name, value) in before) assertEquals(value + 1, fields.getValue(name).toLong())
+        assertTrue(fields.getValue("page_bytes").toInt() >= 4096)
+        val directory = File(target.cacheDir, "exports/" + root.name).apply { mkdirs() }
+        try {
+            val dest = File(directory, "review.txt").apply { writeText("X".repeat(1024)) }
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                target, target.packageName + ".fileprovider", dest)
+            // A new request after review must not silently change the report.
+            assertTrue(repo.saveCurrent(file))
+            assertTrue(Diagnostics.write(target, uri, report))
+            assertArrayEquals(report.toByteArray(), dest.readBytes())
+            assertFalse(Diagnostics.write(target, android.net.Uri.fromFile(dest), report))
+            assertFalse(Diagnostics.write(target, android.net.Uri.parse("content://invalid.thumbmesh.local/test"), report))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun applyPlanMatchesBakedPrefixAndProtectsDisabledSettings() {
+        val file = requireNotNull(repo.createProject("Apply range", 0))
+        val first = N.nativeAddModifier(ModifierType.Array.code)
+        val second = N.nativeAddModifier(ModifierType.Subdivision.code)
+        val later = N.nativeAddModifier(ModifierType.Displace.code)
+        val plan = requireNotNull(N.getSummary().bakePlan(second))
+        assertTrue(plan.allowed)
+        assertEquals(listOf(first, second), plan.steps.map { it.modifier.id })
+        assertTrue(N.nativeToggleModifier(first, false))
+        val blocked = requireNotNull(N.getSummary().bakePlan(second))
+        assertNotEquals(plan, blocked)
+        assertFalse(blocked.allowed)
+        assertEquals(BakeBlock.Disabled, blocked.steps.first().blocked)
+        val rev = N.nativeDocumentRevision()
+        assertFalse(N.nativeApplyModifier(second))
+        assertEquals(rev, N.nativeDocumentRevision())
+        assertTrue(N.nativeToggleModifier(first, true))
+        assertTrue(N.nativeApplyModifier(second))
+        assertEquals(listOf(later), N.getSummary().activeModifiers.map { it.id })
+        assertTrue(repo.saveCurrent(file))
+        assertTrue(repo.loadProject(file))
+        assertTrue(N.nativeUndo())
+        assertEquals(listOf(first, second, later), N.getSummary().activeModifiers.map { it.id })
+        assertTrue(N.nativeRedo())
+        assertEquals(listOf(later), N.getSummary().activeModifiers.map { it.id })
+        val missing = N.nativeAddModifier(ModifierType.Boolean.code)
+        val unresolved = requireNotNull(N.getSummary().bakePlan(missing))
+        assertEquals(BakeBlock.MissingOperand, unresolved.steps.last().blocked)
+        assertFalse(unresolved.allowed)
+        assertFalse(N.nativeApplyModifier(missing))
+        assertEquals(unresolved, N.getSummary().bakePlan(missing))
+    }
+
     @Test fun zeroDistanceCannotCommitOrLeaveCollapsedWalls() {
         requireNotNull(repo.createProject("Extrusion", 0))
         val start = N.nativeDocumentRevision()
