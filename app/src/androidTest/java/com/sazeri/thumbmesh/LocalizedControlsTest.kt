@@ -145,12 +145,13 @@ class LocalizedControlsTest {
             capture("draft")
             type("0.25")
             dialogAction(R.string.cancel)
-            waitFor("Dialog did not close") {
-                var focused = false
-                activity.onActivity { focused = it.hasWindowFocus() }
-                val root = automation.rootInActiveWindow
-                focused && root != null && find(root) { it.isEditable } == null
+            // The active accessibility root may be null during a window transition.
+            // Wait for the editor to leave and the event stream to settle. A fresh
+            // editor with the original value below verifies dismissal and reopening.
+            waitFor("Draft still visible") {
+                find(automation.rootInActiveWindow) { it.isEditable } == null
             }
+            automation.waitForIdle(350, 15000)
             assertNull(committed.get())
             // Inject a touch event on the same readout after the accessibility dismissal.
             instrumentation.waitForIdleSync()
