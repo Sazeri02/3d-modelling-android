@@ -22,7 +22,13 @@ OpResult rotateSelection(Mesh& mesh, SelectMode mode, const Vec3& pivot, const V
 OpResult scaleSelection(Mesh& mesh, SelectMode mode, const Vec3& pivot, const Vec3& scaleFactor, AxisLock axis = AxisLock::Free);
 
 // Core hard-surface polygon modeling operations.
-OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis = AxisLock::Free, ExtrudeMode extrudeMode = ExtrudeMode::Region);
+struct ExtrusionPoint {
+    uint32_t index;
+    Vec3 origin, direction;
+};
+OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis = AxisLock::Free,
+                      ExtrudeMode extrudeMode = ExtrudeMode::Region,
+                      std::vector<ExtrusionPoint>* motion = nullptr);
 OpResult extrudeEdges(Mesh& mesh, const Vec3& delta);
 OpResult extrudeVertices(Mesh& mesh, const Vec3& delta);
 OpResult insetFaces(Mesh& mesh, float thickness, float depth = 0.0f, bool individual = false);
@@ -50,6 +56,12 @@ OpResult bisectMesh(
 OpResult smoothSelection(Mesh& mesh, SelectMode mode, int iterations = 3, float lambda = 0.45f);
 OpResult flattenSelection(Mesh& mesh, SelectMode mode, AxisLock axis = AxisLock::Free);
 OpResult mergeSelectedVertices(Mesh& mesh, float weldDistance = -1.0f); // <0 = merge all to centroid
+// Counts refer to base-mesh elements. Pairs use original zero-based indices.
+struct WeldReport {
+    uint32_t merged = 0, lostFaces = 0, lostVertices = 0, lostCorners = 0, lostSharp = 0, lostCreases = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> examples;
+};
+OpResult weldByDistance(Mesh& mesh, float distance, bool all, const Mat4& world, WeldReport& report);
 OpResult weldAllByDistance(Mesh& mesh, float weldDistance = 1e-4f);
 OpResult symmetrizeMesh(Mesh& mesh, int axis = 0, bool positiveToNegative = true, float mergeThreshold = 0.005f);
 OpResult deleteSelection(Mesh& mesh, SelectMode mode);

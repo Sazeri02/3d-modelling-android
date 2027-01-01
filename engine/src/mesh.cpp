@@ -1,3 +1,4 @@
+#include <bit>
 #include "thumbmesh/mesh.hpp"
 
 #include <algorithm>
@@ -22,8 +23,10 @@ bool isQuadConvexIn2D(const Vec2& p0, const Vec2& p1, const Vec2& p2, const Vec2
     float c1 = (p2 - p1).cross(p3 - p2);
     float c2 = (p3 - p2).cross(p0 - p3);
     float c3 = (p0 - p3).cross(p1 - p0);
-    bool allPos = (c0 >= -1e-6f && c1 >= -1e-6f && c2 >= -1e-6f && c3 >= -1e-6f);
-    bool allNeg = (c0 <= 1e-6f && c1 <= 1e-6f && c2 <= 1e-6f && c3 <= 1e-6f);
+    // Collinear corners from split edges must survive triangulation.
+    float eps = std::max({std::fabs(c0),std::fabs(c1),std::fabs(c2),std::fabs(c3)}) * 1e-5f;
+    bool allPos = c0 > eps && c1 > eps && c2 > eps && c3 > eps;
+    bool allNeg = c0 < -eps && c1 < -eps && c2 < -eps && c3 < -eps;
     return allPos || allNeg;
 }
 
@@ -161,7 +164,7 @@ Vec3 Mesh::computeFaceNormal(uint32_t faceIdx) const {
         n.y += (curr.z - next.z) * (curr.x + next.x);
         n.z += (curr.x - next.x) * (curr.y + next.y);
     }
-    return n.normalized({0.0f, 1.0f, 0.0f});
+    return n.lengthSq() > 0 ? n / n.length() : Vec3{0,1,0};
 }
 
 Vec3 Mesh::computeFaceCenter(uint32_t faceIdx) const {
@@ -286,6 +289,15 @@ std::vector<RenderTriangle> Mesh::triangulate() const {
             pts.push_back({vertices[vi].pos.dot(t1), vertices[vi].pos.dot(t2)});
         }
 
+        // Evaluate ear predicates in a translated, unit-size frame.
+        const Vec2 origin = pts.front();
+        float extent = 0;
+        for (auto& point : pts) {
+            point = point - origin;
+            extent = std::max(extent, point.length());
+        }
+        if (extent > 0) for (auto& point : pts) point = point / extent;
+
         auto polyArea = [&]() {
             float a = 0.0f;
             for (size_t i = 0; i < pts.size(); ++i) {
@@ -307,6 +319,10 @@ std::vector<RenderTriangle> Mesh::triangulate() const {
                 Vec2 a = pts[prev], b = pts[i], c = pts[next];
                 float cross = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) * orient;
                 if (cross <= 1e-7f) continue;
+                if (m == 4) {
+                    const Vec2& last = pts[(i+2)%4];
+                    if ((last-c).cross(a-c)*orient <= 1e-7f) continue;
+                }
 
                 bool contains = false;
                 for (size_t j = 0; j < m; ++j) {
@@ -358,8 +374,9 @@ SplitRenderMesh Mesh::buildSplitRenderMesh() const {
         uint32_t vert;
         int32_t nx, ny, nz;
         int32_t uq, vq;
+        std::array<float,4> tangent;
         bool operator==(const CornerKey& o) const {
-            return vert == o.vert && nx == o.nx && ny == o.ny && nz == o.nz && uq == o.uq && vq == o.vq;
+            return vert == o.vert && nx == o.nx && ny == o.ny && nz == o.nz && uq == o.uq && vq == o.vq && tangent==o.tangent;
         }
     };
     struct CornerKeyHash {
@@ -384,24 +401,18 @@ SplitRenderMesh Mesh::buildSplitRenderMesh() const {
         if (incFaces.size() <= 1) return fn;
 
         Vec3 accum = fn;
-        for (uint32_t ofi : incFaces) {
-            if (ofi == fi) continue;
-            if (!smoothShading && !faces[ofi].smooth) continue;
-            if (fn.dot(fNormals[ofi]) < cosThresh) continue;
-            // If fi and ofi share an explicit sharp edge, do not blend across it
-            bool blockedBySharp = false;
+        std::vector<uint32_t> fan{fi};
+        for (size_t i=0; i<fan.size(); ++i) {
             for (uint32_t ei : vertexEdges(vi)) {
                 const auto& e = edgesCache_[ei];
-                if (!e.sharp) continue;
-                bool hasF = false, hasO = false;
-                for (uint32_t ef : e.faces) {
-                    if (ef == fi) hasF = true;
-                    if (ef == ofi) hasO = true;
-                }
-                if (hasF && hasO) { blockedBySharp = true; break; }
-            }
-            if (!blockedBySharp) {
-                accum += fNormals[ofi];
+                if (e.sharp || e.faces.size()!=2) continue;
+                if (e.faces[0]!=fan[i] && e.faces[1]!=fan[i]) continue;
+                const auto other = e.faces[0]==fan[i] ? e.faces[1] : e.faces[0];
+                if (!smoothShading && !faces[other].smooth) continue;
+                if (fNormals[fan[i]].dot(fNormals[other]) < cosThresh) continue;
+                if (std::find(fan.begin(), fan.end(), other)!=fan.end()) continue;
+                fan.push_back(other);
+                accum += fNormals[other];
             }
         }
         return accum.normalized(fn);
@@ -414,21 +425,47 @@ SplitRenderMesh Mesh::buildSplitRenderMesh() const {
     res.triFaceIndex.reserve(tris.size());
     res.triMaterialIndex.reserve(tris.size());
 
+    // Generated side walls often inherit identical UVs on both rings.
+    // Give the entire face one local chart if any of its triangles collapses.
+    std::vector<bool> needsChart(faces.size());
+    for (const auto& tri : tris) {
+        const auto& face = faces[tri.faceIndex];
+        if (face.corners.size() == face.verts.size()) continue;
+        auto ab = vertices[tri.v1].uv - vertices[tri.v0].uv;
+        auto ac = vertices[tri.v2].uv - vertices[tri.v0].uv;
+        if (std::abs(ab.x*ac.y - ab.y*ac.x) < 1e-12f) needsChart[tri.faceIndex] = true;
+    }
     auto getCornerIdx = [&](uint32_t fi, uint32_t vi) -> uint32_t {
         Vec3 cn = computeCornerNormal(fi, vi);
         Vec2 uv = vertices[vi].uv;
+        Vec4 tangent{0,0,0,0};
+        const auto& face = faces[fi];
+        if (face.corners.size() == face.verts.size()) {
+            auto index = std::find(face.verts.begin(), face.verts.end(), vi) - face.verts.begin();
+            const auto& corner = face.corners[index];
+            uv = corner.uv;
+            tangent = corner.tangent;
+            if (corner.normal.lengthSq() > 1e-12f) cn = corner.normal.normalized();
+        } else if (needsChart[fi]) {
+            Vec3 n = fNormals[fi];
+            Vec3 x = (vertices[face.verts[1]].pos - vertices[face.verts[0]].pos).normalized();
+            Vec3 y = n.cross(x).normalized();
+            Vec3 d = vertices[vi].pos - vertices[face.verts[0]].pos;
+            uv = {d.dot(x), d.dot(y)};
+        }
         CornerKey key{
             vi,
-            static_cast<int32_t>(std::lround(cn.x * 1000.0f)),
-            static_cast<int32_t>(std::lround(cn.y * 1000.0f)),
-            static_cast<int32_t>(std::lround(cn.z * 1000.0f)),
-            static_cast<int32_t>(std::lround(uv.x * 10000.0f)),
-            static_cast<int32_t>(std::lround(uv.y * 10000.0f))
+            std::bit_cast<int32_t>(cn.x),
+            std::bit_cast<int32_t>(cn.y),
+            std::bit_cast<int32_t>(cn.z),
+            std::bit_cast<int32_t>(uv.x),
+            std::bit_cast<int32_t>(uv.y),
+            {tangent.x,tangent.y,tangent.z,tangent.w}
         };
         auto it = vertPool.find(key);
         if (it != vertPool.end()) return it->second;
         uint32_t idx = static_cast<uint32_t>(res.vertices.size());
-        res.vertices.push_back({vertices[vi].pos, cn, uv, vi});
+        res.vertices.push_back({vertices[vi].pos, cn, uv, vi, tangent});
         vertPool.emplace(key, idx);
         return idx;
     };
@@ -575,16 +612,21 @@ float Mesh::edgeCrease(uint32_t a, uint32_t b) const {
     return (it != edgeCreases.end()) ? it->second : 0.0f;
 }
 
-void Mesh::compact() {
+void Mesh::compact(std::vector<int32_t>* oldToNew) {
     // Strip consecutive duplicates inside each face and drop degenerate faces.
     for (auto& f : faces) {
         std::vector<uint32_t> cleaned;
         cleaned.reserve(f.verts.size());
-        for (uint32_t vi : f.verts) {
+        const bool hasCorners = f.corners.size() == f.verts.size();
+        for (size_t k = 0; k < f.verts.size(); ++k) {
+            auto vi = f.verts[k];
             if (vi >= vertices.size()) { cleaned.clear(); break; }
-            if (cleaned.empty() || cleaned.back() != vi) cleaned.push_back(vi);
+            if (!cleaned.empty() && cleaned.back() == vi) continue;
+            if (hasCorners) f.corners[cleaned.size()] = f.corners[k];
+            cleaned.push_back(vi);
         }
         if (cleaned.size() >= 2 && cleaned.front() == cleaned.back()) cleaned.pop_back();
+        f.corners.resize(hasCorners ? cleaned.size() : 0);
         f.verts = std::move(cleaned);
     }
 
@@ -637,6 +679,7 @@ void Mesh::compact() {
     selectedEdges = remapEdgeSet(selectedEdges);
     sharpEdges = remapEdgeSet(sharpEdges);
     edgeCreases = std::move(newCreases);
+    if (oldToNew) *oldToNew = std::move(remap);
     markTopologyDirty();
     recomputeNormals();
 }
@@ -658,8 +701,9 @@ bool Mesh::isValid() const {
     return true;
 }
 
-MeshDiagnostics Mesh::diagnose() const {
+MeshDiagnostics Mesh::diagnose(const Mat4* world) const {
     MeshDiagnostics d;
+    d.valid = !evaluationFailed;
     d.vertexCount = static_cast<uint32_t>(vertices.size());
     d.faceCount = static_cast<uint32_t>(faces.size());
 
@@ -691,8 +735,7 @@ MeshDiagnostics Mesh::diagnose() const {
             continue;
         }
         float area = computeFaceArea(fi);
-        d.surfaceArea += area;
-        if (area < 1e-8f) ++d.degenerateFaceCount;
+        if (!(area > 0)) ++d.degenerateFaceCount;
         d.triangleCount += static_cast<uint32_t>(fv.size() - 2);
         if (fv.size() == 4) ++d.quadCount;
         else if (fv.size() > 4) ++d.ngonCount;
@@ -700,15 +743,61 @@ MeshDiagnostics Mesh::diagnose() const {
 
     ensureTopology();
     d.edgeCount = static_cast<uint32_t>(edgesCache_.size());
-    for (const auto& e : edgesCache_) {
+    std::vector<int> direction(edgesCache_.size());
+    for (const auto& f : faces) {
+        for (size_t i=0; i<f.verts.size(); ++i) {
+            auto a=f.verts[i], b=f.verts[(i+1)%f.verts.size()];
+            auto it = edgeMapCache_.find(EdgeKey(a,b));
+            if (it != edgeMapCache_.end()) direction[it->second] += a < b ? 1 : -1;
+        }
+    }
+    for (size_t i=0; i<edgesCache_.size(); ++i) {
+        const auto& e = edgesCache_[i];
         if (e.faces.size() == 1) ++d.boundaryEdgeCount;
-        else if (e.faces.size() > 2) ++d.nonManifoldEdgeCount;
+        else if (e.faces.size() > 2 || direction[i] != 0) ++d.nonManifoldEdgeCount;
     }
 
-    d.manifold = (d.nonManifoldEdgeCount == 0 && d.degenerateFaceCount == 0 && d.valid);
+    // Two closed fans touching only at a vertex are not a manifold.
+    std::vector<uint32_t> visited(faces.size(),UINT32_MAX), queue;
+    for (uint32_t vi=0; vi<vertices.size(); ++vi) {
+        const auto& incident = vertexFacesCache_[vi];
+        if (incident.empty()) continue;
+        queue.assign(1,incident.front());
+        visited[incident.front()] = vi;
+        for (size_t i=0; i<queue.size(); ++i) {
+            for (auto edge : vertexEdgesCache_[vi]) {
+                const auto& pair = edgesCache_[edge].faces;
+                if (pair.size()!=2 || (pair[0]!=queue[i] && pair[1]!=queue[i])) continue;
+                auto other = pair[0]==queue[i] ? pair[1] : pair[0];
+                if (visited[other] != vi) {
+                    visited[other] = vi;
+                    queue.push_back(other);
+                }
+            }
+        }
+        if (queue.size() != incident.size()) ++d.nonManifoldVertexCount;
+    }
+    double area = 0, volume = 0;
+    auto triangles = triangulate();
+    if (triangles.size() != d.triangleCount) d.valid = false;
+    for (const auto& t : triangles) {
+        Vec3 a = vertices[t.v0].pos;
+        Vec3 u = vertices[t.v1].pos - a, v = vertices[t.v2].pos - a;
+        if (world) {
+            a = world->transformVector(a - vertices.front().pos);
+            u = world->transformVector(u);
+            v = world->transformVector(v);
+        }
+        Vec3 normal = u.cross(v);
+        if (!(normal.lengthSq()>0)) ++d.degenerateFaceCount;
+        area += normal.length() * .5;
+        volume += a.dot(normal) / 6.0;
+    }
+    d.surfaceArea = float(area);
+    d.manifold = (d.nonManifoldVertexCount == 0 && d.nonManifoldEdgeCount == 0 && d.degenerateFaceCount == 0 && d.valid);
     d.watertight = (d.manifold && d.boundaryEdgeCount == 0 && d.faceCount >= 4);
     d.eulerCharacteristic = static_cast<int32_t>(d.vertexCount) - static_cast<int32_t>(d.edgeCount) + static_cast<int32_t>(d.faceCount);
-    d.signedVolume = d.valid ? signedVolume() : 0.0f;
+    d.signedVolume = d.valid ? float(volume) : 0.0f;
     return d;
 }
 
@@ -728,9 +817,10 @@ uint32_t Mesh::repair() {
 }
 
 float Mesh::surfaceArea() const {
-    double total = 0.0;
-    for (uint32_t fi = 0; fi < static_cast<uint32_t>(faces.size()); ++fi) {
-        total += static_cast<double>(computeFaceArea(fi));
+    double total = 0;
+    for (const auto& t : triangulate()) {
+        auto a=vertices[t.v0].pos;
+        total += (vertices[t.v1].pos-a).cross(vertices[t.v2].pos-a).length()*.5;
     }
     return static_cast<float>(total);
 }
@@ -747,6 +837,26 @@ float Mesh::signedVolume() const {
     return static_cast<float>(vol);
 }
 
+void Face::reverseWinding(bool invertNormals) {
+    std::reverse(verts.begin(), verts.end());
+    std::reverse(corners.begin(), corners.end());
+    if (invertNormals) {
+        for (auto& c : corners) {
+            c.normal = -c.normal;
+            c.tangent.w = -c.tangent.w;
+        }
+    }
+}
+
+void Face::transformCorners(const Mat4& matrix, const Mat4& normalMatrix, bool reflected) {
+    for (auto& c : corners) {
+        c.normal = normalMatrix.transformVector(c.normal).normalized({0,0,0});
+        Vec3 t = matrix.transformVector({c.tangent.x, c.tangent.y, c.tangent.z}).normalized({0,0,0});
+        c.tangent = {t.x, t.y, t.z, reflected ? -c.tangent.w : c.tangent.w};
+    }
+    if (reflected) reverseWinding(false);
+}
+
 void Mesh::append(const Mesh& other, const Mat4& xform, uint32_t materialOffset) {
     uint32_t baseV = static_cast<uint32_t>(vertices.size());
     vertices.reserve(vertices.size() + other.vertices.size());
@@ -761,18 +871,13 @@ void Mesh::append(const Mesh& other, const Mat4& xform, uint32_t materialOffset)
         nv.selected = false;
         vertices.push_back(nv);
     }
+    const Mat4 normals = xform.inverse().transpose();
     for (const auto& f : other.faces) {
-        Face nf;
-        nf.verts.reserve(f.verts.size());
-        if (flipWinding) {
-            for (auto it = f.verts.rbegin(); it != f.verts.rend(); ++it) nf.verts.push_back(baseV + *it);
-        } else {
-            for (uint32_t vi : f.verts) nf.verts.push_back(baseV + vi);
-        }
-        nf.materialIndex = f.materialIndex + materialOffset;
-        nf.smooth = f.smooth;
+        Face nf = f;
+        for (auto& vi : nf.verts) vi += baseV;
+        nf.transformCorners(xform, normals, flipWinding);
+        nf.materialIndex += materialOffset;
         nf.selected = false;
-        nf.sourceFaceId = f.sourceFaceId;
         faces.push_back(std::move(nf));
     }
     for (const auto& ek : other.sharpEdges) {
@@ -826,6 +931,26 @@ void Mesh::projectUVs(UVProjection mode, float scale) {
                 break;
             }
         }
+    }
+    for (auto& face : faces) {
+        face.corners.resize(face.verts.size());
+        const Vec3 n = face.normal;
+        float lo = s, hi = 0;
+        for (size_t i=0; i<face.verts.size(); ++i) {
+            auto& uv = face.corners[i].uv;
+            const auto& vertex = vertices[face.verts[i]];
+            uv = vertex.uv;
+            if (mode == UVProjection::Box) {
+                Vec3 d = (vertex.pos-c)/maxExt;
+                int axis = std::abs(n.x)>std::abs(n.y) ? 0 : 1;
+                if (std::abs(n.z)>std::abs(n[axis])) axis=2;
+                uv = {(d[(axis+1)%3]+.5f)*s, (d[(axis+2)%3]+.5f)*s};
+            }
+            lo = std::min(lo,uv.x);
+            hi = std::max(hi,uv.x);
+        }
+        if ((mode == UVProjection::Spherical || mode == UVProjection::Cylindrical) && hi-lo>s*.5f)
+            for (auto& corner : face.corners) if (corner.uv.x < s*.5f) corner.uv.x += s;
     }
     ++geometryVersion_;
 }

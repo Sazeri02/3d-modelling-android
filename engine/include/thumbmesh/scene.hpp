@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "thumbmesh/mesh.hpp"
 #include "thumbmesh/modifiers.hpp"
@@ -44,14 +45,22 @@ enum class ModalOpType : uint8_t {
     Poke = 8
 };
 
+struct ImageData {
+    std::string mime;
+    std::vector<uint8_t> bytes;
+};
+
 struct Material {
     uint32_t id = 0;
     std::string name = "Default";
     Vec4 baseColor{0.78f, 0.80f, 0.85f, 1.0f};
     float metallic = 0.08f;
     float roughness = 0.45f;
+    std::shared_ptr<const ImageData> baseColorImage;
     Vec3 emissive{0.0f, 0.0f, 0.0f};
 };
+
+class PickIndex;
 
 struct SceneObject {
     uint32_t id = 0;
@@ -67,9 +76,18 @@ struct SceneObject {
     Mesh baseMesh;
     std::vector<Modifier> modifiers;
 
+    mutable std::shared_ptr<const PickIndex> pickIndex;
+    mutable uint64_t pickVersion = 0;
     mutable Mesh evaluatedMesh;
     mutable bool evalDirty = true;
     mutable uint64_t evalVersion = 1;
+    // Transient resource accounting, never serialized with the model.
+    mutable size_t baseTriangles = 0;
+    mutable uint64_t countedTopology = 0;
+    mutable size_t lastAllowance = 0;
+    mutable bool budgetLimited = false;
+    mutable uint32_t failedModifierId = 0;
+    mutable bool circularDependency = false;
 
     Mat4 localMatrix() const;
     void markDirty();
@@ -86,7 +104,13 @@ struct InteractiveSession {
     PivotMode pivotMode = PivotMode::MedianPoint;
 
     // Pre-operation snapshot for instant zero-drift preview & clean cancel
+    bool previewValid = false;
+    std::vector<uint32_t> affectedVertices;
     Mesh baseSnapshot;
+    // Absolute world-space motion of cap vertices after the first extrusion.
+    std::vector<ops::ExtrusionPoint> extrusion;
+    Mat4 extrusionWorld{};
+    uint64_t extrusionVersion = 0;
     Vec3 origObjPos{};
     Vec3 origObjRotDeg{};
     Vec3 origObjScale{1, 1, 1};
@@ -121,6 +145,8 @@ public:
     Scene();
 
     void resetWithDefaultCube();
+    // Shared scene allowance for modifier evaluation, temporary and GPU buffers.
+    size_t evaluationBudgetBytes = 128u*1024*1024;
     void clear();
 
     SceneObject* findObject(uint32_t id);
@@ -157,7 +183,8 @@ public:
     // Evaluation & queries
     Mat4 worldMatrix(uint32_t objectId) const;
     const Mesh& ensureEvaluated(uint32_t objectId) const;
-    void markObjectAndDependentsDirty(uint32_t objectId) const;
+    bool validBooleanTarget(uint32_t owner, uint32_t target) const;
+    void markObjectAndDependentsDirty(uint32_t objectId, bool transformOnly = false) const;
 
     Vec3 computeActivePivotWorld() const;
     AABB sceneBounds() const;
@@ -179,6 +206,7 @@ public:
     uint32_t nextMaterialId() const { return nextMaterialId_; }
 
 private:
+    size_t stackAllowance(const SceneObject& owner) const;
     const Mesh& ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uint32_t>& evalStack) const;
 
     uint32_t nextObjectId_ = 1;

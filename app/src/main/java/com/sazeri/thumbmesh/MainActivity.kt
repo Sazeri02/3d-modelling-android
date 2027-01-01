@@ -1,6 +1,12 @@
 package com.sazeri.thumbmesh
 
-import android.net.Uri
+import androidx.compose.ui.res.stringResource
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.sazeri.thumbmesh.core.ProjectMeta
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,119 +41,206 @@ class MainActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 val repo = remember { ProjectRepository(context) }
 
-                var inGallery by remember { mutableStateOf(false) }
-                var projects by remember { mutableStateOf(repo.listProjects()) }
-                var currentFileName by remember { mutableStateOf("Hero_Prop.tmesh") }
+                var inGallery by rememberSaveable { mutableStateOf(false) }
+                var requestedFile by rememberSaveable { mutableStateOf<String?>(null) }
+                var current by remember { mutableStateOf<String?>(null) }
+                var projects by remember { mutableStateOf(emptyList<ProjectMeta>()) }
                 var summary by remember { mutableStateOf(SceneSummary()) }
+                var busy by remember { mutableStateOf(true) }
+                var problem by remember { mutableStateOf<String?>(null) }
+                var recovery by remember { mutableStateOf<String?>(null) }
+                var importTarget by rememberSaveable { mutableStateOf<String?>(null) }
+                var pendingRefresh by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-                fun refresh() {
-                    summary = NativeEngine.getSummary()
-                    projects = repo.listProjects()
+                suspend fun refreshGallery() {
+                    projects = withContext(Dispatchers.IO) { repo.listProjects() }
                 }
 
-                // Async SAF file picker for importing external .glb / .gltf / .obj / .stl models
-                val importLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.OpenDocument()
-                ) { uri: Uri? ->
-                    if (uri != null) {
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                val staged = repo.stageImportUri(uri) ?: return@withContext false
-                                val imported = NativeEngine.nativeImportModel(staged.absolutePath, append = true)
-                                staged.delete()
-                                imported
-                            }
-                            if (ok) {
-                                inGallery = false
-                                refresh()
-                            }
+                fun refresh() {
+                    pendingRefresh?.cancel()
+                    pendingRefresh = scope.launch {
+                        summary = withContext(Dispatchers.Default) { NativeEngine.getSummary() }
+                    }
+                }
+
+                suspend fun bind(name: String) {
+                    current = name
+                    requestedFile = name
+                    summary = withContext(Dispatchers.Default) { NativeEngine.getSummary() }
+                    if (summary.historyDiscarded) problem = context.getString(R.string.history_reset)
+                }
+
+                fun transition(action: suspend () -> Unit) {
+                    if (busy) return
+                    busy = true
+                    pendingRefresh?.cancel()
+                    scope.launch {
+                        try {
+                            action()
+                        } catch (e: java.io.IOException) {
+                            problem = context.getString(R.string.storage_unavailable)
+                        } finally {
+                            busy = false
                         }
                     }
+                }
+
+                suspend fun open(name: String) {
+                    if (withContext(Dispatchers.IO) { repo.loadProject(name) }) {
+                        bind(name)
+                        inGallery = false
+                    } else {
+                        recovery = name
+                        problem = context.getString(R.string.open_failed)
+                        inGallery = true
+                    }
+                }
+
+                var backupSource by rememberSaveable { mutableStateOf<String?>(null) }
+                val backupPicker = rememberLauncherForActivityResult(
+                    ActivityResultContracts.CreateDocument("application/octet-stream")
+                ) { uri ->
+                    val source = backupSource
+                    backupSource = null
+                    if (uri != null && source != null) transition {
+                        if (!withContext(Dispatchers.IO) { repo.writeBackup(source, uri) })
+                            problem = context.getString(R.string.backup_failed)
+                    }
+                }
+                val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) transition {
+                        if (withContext(Dispatchers.IO) { repo.restoreBackup(uri) } == null)
+                            problem = context.getString(R.string.restore_failed)
+                        refreshGallery()
+                    }
+                }
+
+                val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+                    val target = importTarget
+                    importTarget = null
+                    if (uris.isNotEmpty() && target != null && current == target) transition {
+                        if (withContext(Dispatchers.IO) { repo.importSelection(target, uris) }) {
+                            bind(target)
+                            inGallery = false
+                            if (!withContext(Dispatchers.IO) { repo.saveCurrent(target) }) problem = context.getString(R.string.import_save_failed)
+                        } else problem = context.getString(R.string.import_failed)
+                    }
+                }
+
+                fun pickModel() {
+                    importTarget = current
+                    if (current != null) importLauncher.launch(arrayOf("*/*"))
+                    else problem = context.getString(R.string.append_needs_project)
                 }
 
                 LaunchedEffect(Unit) {
-                    withContext(Dispatchers.IO) {
-                        val existing = repo.listProjects()
-                        if (existing.isNotEmpty()) {
-                            currentFileName = existing.first().fileName
-                            repo.loadProject(currentFileName)
-                        } else {
-                            NativeEngine.nativeNewProject("Hero Prop")
-                            currentFileName = repo.createNewFileName("Hero Prop")
-                            repo.saveCurrent(currentFileName)
-                        }
+                    val memory = context.getSystemService(android.app.ActivityManager::class.java)
+                    withContext(Dispatchers.Default) {
+                        NativeEngine.nativeSetMemoryBudget(if (memory.isLowRamDevice) 48 else memory.memoryClass/2)
                     }
-                    refresh()
+                    val restoreGallery = inGallery
+                    refreshGallery()
+                    val name = requestedFile ?: projects.firstOrNull()?.fileName
+                    if (name != null) {
+                        open(name)
+                        if (restoreGallery) inGallery = true
+                    } else {
+                        val created = withContext(Dispatchers.IO) { repo.createProject(context.getString(R.string.hero_prop), 0) }
+                        if (created == null) {
+                            problem = context.getString(R.string.create_failed)
+                            inGallery = true
+                        } else bind(created)
+                    }
+                    busy = false
                 }
 
-                if (inGallery) {
+                val active = current
+                BackHandler(enabled = busy || (inGallery && active != null)) { if (!busy) inGallery = false }
+                if (busy) {
+                    androidx.compose.material3.CircularProgressIndicator()
+                } else if (inGallery || active == null) {
                     GalleryScreen(
                         projects = projects,
-                        onCreateNew = { title, templateId ->
-                            scope.launch {
-                                val fileName = withContext(Dispatchers.IO) {
-                                    NativeEngine.nativeNewTemplate(templateId, title)
-                                    val fn = repo.createNewFileName(title)
-                                    repo.saveCurrent(fn)
-                                    fn
-                                }
-                                currentFileName = fileName
+                        hasActive = active != null,
+                        onBackup = { project ->
+                            backupSource = project.fileName
+                            val title = ProjectRepository.sanitizeFileName(project.title).ifBlank { context.getString(R.string.project_fallback) }
+                            backupPicker.launch("$title.tmesh")
+                        },
+                        onRestoreBackup = { restorePicker.launch(arrayOf("*/*")) },
+                        onRestore = { transition {
+                            if (!withContext(Dispatchers.IO) { repo.restoreLastDeleted() }) problem = context.getString(R.string.restore_none)
+                            refreshGallery()
+                        } },
+                        onCreateNew = { title, templateId -> transition {
+                            val created = withContext(Dispatchers.IO) { repo.createProject(title, templateId) }
+                            if (created == null) {
+                                current = null
+                                problem = context.getString(R.string.new_failed)
+                            } else {
+                                bind(created)
                                 inGallery = false
-                                refresh()
                             }
-                        },
-                        onOpenProject = { meta ->
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) { repo.loadProject(meta.fileName) }
-                                if (ok) {
-                                    currentFileName = meta.fileName
-                                    inGallery = false
-                                    refresh()
-                                }
+                        } },
+                        onOpenProject = { transition { open(it.fileName) } },
+                        onRenameProject = { meta, title -> transition {
+                            if (withContext(Dispatchers.IO) { repo.renameProject(meta.fileName, title) } == null) {
+                                problem = context.getString(R.string.rename_failed)
+                            } else if (active == meta.fileName) bind(active)
+                            refreshGallery()
+                        } },
+                        onDuplicateProject = { meta -> transition {
+                            if (withContext(Dispatchers.IO) { repo.duplicateProject(meta.fileName) } == null) problem = context.getString(R.string.copy_failed)
+                            refreshGallery()
+                        } },
+                        onDeleteProject = { meta -> transition {
+                            if (!withContext(Dispatchers.IO) { repo.deleteProject(meta.fileName) }) {
+                                problem = context.getString(R.string.trash_failed)
+                            } else if (active == meta.fileName) {
+                                current = null
+                                requestedFile = null
                             }
-                        },
-                        onRenameProject = { meta, newTitle ->
-                            scope.launch {
-                                val renamed = withContext(Dispatchers.IO) {
-                                    val res = repo.renameProject(meta.fileName, newTitle)
-                                    if (res != null && currentFileName == meta.fileName) {
-                                        NativeEngine.nativeRenameProject(newTitle)
-                                        currentFileName = res.fileName
-                                    }
-                                    res
-                                }
-                                if (renamed != null) refresh()
-                            }
-                        },
-                        onDuplicateProject = { meta ->
-                            scope.launch {
-                                withContext(Dispatchers.IO) { repo.duplicateProject(meta.fileName) }
-                                refresh()
-                            }
-                        },
-                        onDeleteProject = { meta ->
-                            scope.launch {
-                                withContext(Dispatchers.IO) { repo.deleteProject(meta.fileName) }
-                                refresh()
-                            }
-                        },
-                        onImportModel = { importLauncher.launch(arrayOf("*/*")) },
-                        onReturnToEditor = { inGallery = false }
+                            refreshGallery()
+                        } },
+                        onImportModel = ::pickModel,
+                        onReturnToEditor = { if (active != null) inGallery = false }
                     )
                 } else {
                     EditorScreen(
                         repo = repo,
-                        currentFileName = currentFileName,
+                        currentFileName = active,
                         summary = summary,
-                        onRefreshSummary = { refresh() },
+                        onRefreshSummary = ::refresh,
                         onOpenGallery = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) { repo.saveCurrent(currentFileName) }
-                                projects = repo.listProjects()
-                                inGallery = true
+                            transition {
+                                if (withContext(Dispatchers.IO) { repo.saveCurrent(active) }) {
+                                    refreshGallery()
+                                    inGallery = true
+                                } else problem = context.getString(R.string.save_open)
                             }
                         },
-                        onImportModel = { importLauncher.launch(arrayOf("*/*")) }
+                        onImportModel = ::pickModel
+                    )
+                }
+
+                problem?.let { message ->
+                    val failed = recovery
+                    fun close() { recovery = null; problem = null }
+                    AlertDialog(
+                        onDismissRequest = ::close,
+                        title = { Text(context.getString(R.string.storage_title)) },
+                        text = { Text(message) },
+                        confirmButton = { TextButton(onClick = ::close) { Text(context.getString(R.string.close)) } },
+                        dismissButton = {
+                            if (failed != null) TextButton(onClick = {
+                                close()
+                                transition {
+                                    val copy = withContext(Dispatchers.IO) { repo.recover(failed) }
+                                    if (copy == null) problem = context.getString(R.string.restore_prior_failed)
+                                    else { bind(copy); inGallery = false }
+                                }
+                            }) { Text(androidx.compose.ui.res.stringResource(R.string.save_as_copy)) }
+                        }
                     )
                 }
             }

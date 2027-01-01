@@ -7,6 +7,8 @@
 
 namespace tmesh {
 
+bool trimClosedMesh(Mesh& mesh, Vec3 normal, float offset);
+
 enum class ModifierType : uint8_t {
     Mirror = 0,
     Array = 1,

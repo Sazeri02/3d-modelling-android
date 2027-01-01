@@ -316,9 +316,9 @@ struct Mat4 {
         Vec3 c2{m[8], m[9], m[10]};
         outS = {c0.length(), c1.length(), c2.length()};
         if (determinant3x3() < 0.0f) outS.x = -outS.x;
-        Vec3 r0 = std::fabs(outS.x) > 1e-7f ? c0 / outS.x : Vec3{1, 0, 0};
-        Vec3 r1 = std::fabs(outS.y) > 1e-7f ? c1 / outS.y : Vec3{0, 1, 0};
-        Vec3 r2 = std::fabs(outS.z) > 1e-7f ? c2 / outS.z : Vec3{0, 0, 1};
+        Vec3 r0 = outS.x != 0.0f ? c0 / outS.x : Vec3{1, 0, 0};
+        Vec3 r1 = outS.y != 0.0f ? c1 / outS.y : Vec3{0, 1, 0};
+        Vec3 r2 = outS.z != 0.0f ? c2 / outS.z : Vec3{0, 0, 1};
         outR = Quat::fromRotationBasis(r0, r1, r2);
     }
 
@@ -403,9 +403,10 @@ struct Mat4 {
         return r;
     }
 
-    Mat4 inverse() const {
-        const auto& a = m;
-        std::array<float, 16> inv{};
+    bool tryInverse(Mat4& result) const {
+        // Cofactors may overflow or underflow float even when the inverse fits.
+        std::array<double, 16> a, inv;
+        std::copy(m.begin(), m.end(), a.begin());
 
         inv[0] = a[5]*a[10]*a[15] - a[5]*a[11]*a[14] - a[9]*a[6]*a[15] + a[9]*a[7]*a[14] + a[13]*a[6]*a[11] - a[13]*a[7]*a[10];
         inv[4] = -a[4]*a[10]*a[15] + a[4]*a[11]*a[14] + a[8]*a[6]*a[15] - a[8]*a[7]*a[14] - a[12]*a[6]*a[11] + a[12]*a[7]*a[10];
@@ -424,12 +425,28 @@ struct Mat4 {
         inv[11] = -a[0]*a[5]*a[11] + a[0]*a[7]*a[9] + a[4]*a[1]*a[11] - a[4]*a[3]*a[9] - a[8]*a[1]*a[7] + a[8]*a[3]*a[5];
         inv[15] = a[0]*a[5]*a[10] - a[0]*a[6]*a[9] - a[4]*a[1]*a[10] + a[4]*a[2]*a[9] + a[8]*a[1]*a[6] - a[8]*a[2]*a[5];
 
-        float det = a[0]*inv[0] + a[1]*inv[4] + a[2]*inv[8] + a[3]*inv[12];
-        if (std::fabs(det) < 1e-10f) return identity();
-        float invDet = 1.0f / det;
-        Mat4 r;
-        for (int i = 0; i < 16; ++i) r.m[i] = inv[i] * invDet;
-        return r;
+        const double det = a[0]*inv[0] + a[1]*inv[4] + a[2]*inv[8] + a[3]*inv[12];
+        double threshold = 1e-10;
+        if (a[3] == 0 && a[7] == 0 && a[11] == 0 && a[15] == 1) {
+            // Judge an affine basis relative to its column lengths. A pair of
+            // 1% scales has determinant 1e-12 but can be perfectly invertible.
+            for (int i : {0, 4, 8})
+                threshold *= std::max({std::abs(a[i]), std::abs(a[i+1]), std::abs(a[i+2])});
+        }
+        if (!std::isfinite(det) || std::abs(det) <= threshold) return false;
+        Mat4 candidate;
+        for (int i = 0; i < 16; ++i) {
+            const double value = inv[i] / det;
+            if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max()) return false;
+            candidate.m[i] = static_cast<float>(value);
+        }
+        result = candidate;
+        return true;
+    }
+
+    Mat4 inverse() const {
+        Mat4 result;
+        return tryInverse(result) ? result : identity();
     }
 
     Mat4 transpose() const {

@@ -151,6 +151,9 @@ data class MeshDiagnosticsDto(
     val ngons: Int = 0,
     val boundaryEdges: Int = 0,
     val surfaceArea: Float = 0f,
+    val sizeX: Float = 0f,
+    val sizeY: Float = 0f,
+    val sizeZ: Float = 0f,
     val volume: Float = 0f
 )
 
@@ -187,7 +190,9 @@ data class ModifierDto(
     val floatC: Float = 0f,
     val flagA: Boolean = false,
     val flagB: Boolean = false,
-    val flagC: Boolean = false
+    val flagC: Boolean = false,
+    val evaluationFailed: Boolean = false,
+    val circularDependency: Boolean = false
 )
 
 data class MaterialDto(
@@ -224,6 +229,11 @@ data class CameraBasis(
 }
 
 data class SceneSummary(
+    val revision: Long = 0,
+    val historyDiscarded: Boolean = false,
+    val evaluationFailed: Boolean = false,
+    val stoppedAtBudgetMiB: Int = 0,
+    val circularObjectId: Int = 0,
     val name: String = "Untitled Project",
     val activeObjectId: Int = 0,
     val selectMode: SelectMode = SelectMode.Face,
@@ -234,6 +244,7 @@ data class SceneSummary(
     val undoLabel: String = "",
     val redoLabel: String = "",
     val orthographic: Boolean = false,
+    val pivotCoordinates: List<Float> = listOf(0f,0f,0f),
     val pivotMode: PivotMode = PivotMode.MedianPoint,
     val orientation: TransformOrientation = TransformOrientation.World,
     val selectedCount: Int = 0,
@@ -257,8 +268,18 @@ data class SceneSummary(
             var undoLabel = ""
             var redoLabel = ""
             var ortho = false
+            var coordinates = listOf(0f,0f,0f)
             var pivot = PivotMode.MedianPoint
             var orient = TransformOrientation.World
+            var revision = 0L
+            var historyDiscarded = false
+            var evaluationFailed = false
+            var circularObjectId = 0
+            var stoppedAtBudgetMiB = 0
+            val versioned = raw.startsWith("SCHEMA|")
+            require(!versioned || raw.startsWith("SCHEMA|1\n")) { "Unsupported scene summary" }
+            fun decode(field: String) = if (!versioned) field else field
+                .replace("%7C","|").replace("%0A","\n").replace("%0D","\r").replace("%25","%")
             var selCount = 0
             var diag = MeshDiagnosticsDto()
             val objects = mutableListOf<SceneObjectDto>()
@@ -270,7 +291,7 @@ data class SceneSummary(
                 val p = line.split('|')
                 when (p.firstOrNull()) {
                     "HEADER" -> if (p.size >= 8) {
-                        name = p[1]
+                        name = decode(p[1])
                         activeId = p[2].toIntOrNull() ?: 0
                         selMode = SelectMode.fromCode(p[3].toIntOrNull() ?: 3)
                         tris = p[4].toIntOrNull() ?: 0
@@ -278,11 +299,17 @@ data class SceneSummary(
                         canUndo = p[6] == "1"
                         canRedo = p[7] == "1"
                         if (p.size >= 14) {
-                            undoLabel = p[8]
-                            redoLabel = p[9]
+                            undoLabel = decode(p[8])
+                            redoLabel = decode(p[9])
                             ortho = p[10] == "1"
+                            coordinates = (17..19).map { p.getOrNull(it)?.toFloatOrNull() ?: 0f }
                             pivot = PivotMode.fromCode(p[11].toIntOrNull() ?: 0)
                             orient = TransformOrientation.fromCode(p[12].toIntOrNull() ?: 0)
+                            revision = p.getOrNull(14)?.toLongOrNull() ?: 0
+                            historyDiscarded = p.getOrNull(15) == "1"
+                            evaluationFailed = p.getOrNull(16) == "1"
+                            circularObjectId = p.getOrNull(21)?.toIntOrNull() ?: 0
+                            stoppedAtBudgetMiB = p.getOrNull(20)?.toIntOrNull() ?: 0
                             selCount = p[13].toIntOrNull() ?: 0
                         }
                     }
@@ -294,14 +321,17 @@ data class SceneSummary(
                             ngons = p[4].toIntOrNull() ?: 0,
                             boundaryEdges = p[5].toIntOrNull() ?: 0,
                             surfaceArea = p[6].toFloatOrNull() ?: 0f,
-                            volume = p[7].toFloatOrNull() ?: 0f
+                            volume = p[7].toFloatOrNull() ?: 0f,
+                            sizeX = p.getOrNull(8)?.toFloatOrNull() ?: 0f,
+                            sizeY = p.getOrNull(9)?.toFloatOrNull() ?: 0f,
+                            sizeZ = p.getOrNull(10)?.toFloatOrNull() ?: 0f
                         )
                     }
                     "OBJ" -> if (p.size >= 8) {
                         objects.add(
                             SceneObjectDto(
                                 id = p[1].toIntOrNull() ?: 0,
-                                name = p[2],
+                                name = decode(p[2]),
                                 visible = p[3] == "1",
                                 locked = p[4] == "1",
                                 faces = p[5].toIntOrNull() ?: 0,
@@ -337,7 +367,9 @@ data class SceneSummary(
                                 floatC = if (hasFloatC) p[8].toFloatOrNull() ?: 0f else 0f,
                                 flagA = p[if (hasFloatC) 9 else 8] == "1",
                                 flagB = p[if (hasFloatC) 10 else 9] == "1",
-                                flagC = p[if (hasFloatC) 11 else 10] == "1"
+                                flagC = p[if (hasFloatC) 11 else 10] == "1",
+                                evaluationFailed = !p.getOrNull(12).isNullOrEmpty(),
+                                circularDependency = p.getOrNull(12) == "cycle"
                             )
                         )
                     }
@@ -345,7 +377,7 @@ data class SceneSummary(
                         mats.add(
                             MaterialDto(
                                 index = p[1].toIntOrNull() ?: 0,
-                                name = p[2],
+                                name = decode(p[2]),
                                 r = p[3].toFloatOrNull() ?: 0.78f,
                                 g = p[4].toFloatOrNull() ?: 0.80f,
                                 b = p[5].toFloatOrNull() ?: 0.85f,
@@ -357,6 +389,11 @@ data class SceneSummary(
                 }
             }
             return SceneSummary(
+                revision = revision,
+                historyDiscarded = historyDiscarded,
+                evaluationFailed = evaluationFailed,
+                stoppedAtBudgetMiB = stoppedAtBudgetMiB,
+                circularObjectId = circularObjectId,
                 name = name,
                 activeObjectId = activeId,
                 selectMode = selMode,
@@ -367,6 +404,7 @@ data class SceneSummary(
                 undoLabel = undoLabel,
                 redoLabel = redoLabel,
                 orthographic = ortho,
+                pivotCoordinates = coordinates,
                 pivotMode = pivot,
                 orientation = orient,
                 selectedCount = selCount,
@@ -379,7 +417,18 @@ data class SceneSummary(
     }
 }
 
+enum class MoveSnap(val code: Int, val label: String) {
+    Increment(0, "Increment"),
+    WorldGrid(1, "World grid"),
+    Vertex(2, "Vertex"),
+    Midpoint(3, "Midpoint"),
+    Edge(4, "Edge");
+
+    fun next() = entries[(ordinal + 1) % entries.size]
+}
+
 data class SnapSettings(
+    val moveSnap: MoveSnap = MoveSnap.Increment,
     val enabled: Boolean = true,
     val gridStep: Float = 0.25f,
     val angleStepDeg: Float = 15f
@@ -397,3 +446,33 @@ data class RadialAction(
     val label: String,
     val accentHex: Long = 0xFF34D3FF
 )
+
+enum class SurfaceStatus(val code: Int, val problem: Boolean) {
+    Incomplete(0, false),
+    Clear(1, false),
+    Open(2, true),
+    BadEdge(3, true),
+    SplitFan(4, true),
+    Degenerate(5, true),
+    Contact(6, true),
+    Winding(7, true),
+    Limit(8, false),
+    Changed(9, false)
+}
+
+data class SurfaceReport(
+    val status: SurfaceStatus,
+    val first: Int = 0,
+    val second: Int = 0,
+    val shells: Int = 0
+) {
+    companion object {
+        fun parse(fields: IntArray): SurfaceReport {
+            val unknown = SurfaceReport(SurfaceStatus.Incomplete)
+            if (fields.size != 4 || fields.any { it < 0 }) return unknown
+            val status = SurfaceStatus.entries.firstOrNull { it.code == fields[0] } ?: return unknown
+            if (status == SurfaceStatus.Clear && fields[3] == 0) return unknown
+            return SurfaceReport(status, fields[1], fields[2], fields[3])
+        }
+    }
+}

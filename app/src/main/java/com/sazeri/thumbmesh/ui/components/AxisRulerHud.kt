@@ -1,6 +1,17 @@
 package com.sazeri.thumbmesh.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.style.TextAlign
+import com.sazeri.thumbmesh.R
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,7 +60,7 @@ fun AxisRulerHud(
     ) {
         // Live-rotating 3D Orientation Gizmo + Quick Orthographic View Presets
         Row(
-            modifier = Modifier
+            modifier = Modifier.horizontalScroll(rememberScrollState())
                 .clip(RoundedCornerShape(14.dp))
                 .background(StudioColors.SurfaceGlass)
                 .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(14.dp))
@@ -82,33 +93,44 @@ fun AxisRulerHud(
             }
 
             listOf("3D" to 0, "F" to 1, "R" to 2, "T" to 3).forEach { (label, preset) ->
+                val fullName = stringResource(when (preset) {
+                    1 -> R.string.front_view
+                    2 -> R.string.right_view
+                    3 -> R.string.top_view
+                    else -> R.string.perspective_view
+                })
                 Text(
                     text = label,
+                    textAlign = TextAlign.Center,
                     color = StudioColors.TextMuted,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { onViewPreset(preset) }
-                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                        .semantics { contentDescription = fullName }
+                        .clickable(role = Role.Button) { onViewPreset(preset) }
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .padding(horizontal = 5.dp, vertical = 13.dp)
                 )
             }
 
             Text(
-                text = if (cameraBasis.isOrtho) "Ortho" else "Persp",
+                text = stringResource(if (cameraBasis.isOrtho) R.string.ortho else R.string.persp),
                 color = if (cameraBasis.isOrtho) StudioColors.AccentAmber else StudioColors.AccentCyan,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .background(StudioColors.SurfaceElevated)
-                    .clickable(onClick = onToggleOrtho)
-                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .clickable(role = Role.Button, onClickLabel = stringResource(R.string.toggle_projection), onClick = onToggleOrtho)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .padding(horizontal = 6.dp, vertical = 13.dp)
             )
         }
 
         // Snap + Poly/Selection + Manifold Health Pill
         Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -122,19 +144,25 @@ fun AxisRulerHud(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    text = if (snapSettings.enabled) "Snap" else "Off",
+                    text = stringResource(if (snapSettings.enabled) R.string.snap else R.string.off),
                     color = if (snapSettings.enabled) StudioColors.AccentGreen else StudioColors.TextMuted,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable(onClick = onToggleSnap)
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { toggleableState = ToggleableState(snapSettings.enabled) }
+                        .clickable(role = Role.Switch, onClickLabel = stringResource(R.string.snap_toggle), onClick = onToggleSnap)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .padding(vertical = 13.dp)
                 )
                 if (snapSettings.enabled) {
                     Text(
-                        text = "${"%.2f".format(snapSettings.gridStep)}m",
+                        text = stringResource(R.string.grid_distance, snapSettings.gridStep),
                         color = StudioColors.TextPrimary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable(onClick = onCycleSnapStep)
+                        modifier = Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.snap_step), onClick = onCycleSnapStep)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .padding(vertical = 13.dp)
                     )
                 }
             }
@@ -153,14 +181,14 @@ fun AxisRulerHud(
                         .clip(CircleShape)
                         .background(
                             when {
-                                diagnostics.watertight -> StudioColors.AccentGreen
+                                diagnostics.watertight -> StudioColors.TextMuted
                                 diagnostics.manifold -> StudioColors.AccentAmber
                                 else -> StudioColors.AccentRed
                             }
                         )
                 )
                 Text(
-                    text = "$totalTriangles△ · $totalVertices v · $selectedCount sel",
+                    text = stringResource(R.string.viewport_counts, totalTriangles, totalVertices, selectedCount),
                     color = StudioColors.TextMuted,
                     fontSize = 10.sp
                 )

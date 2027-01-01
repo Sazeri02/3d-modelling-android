@@ -57,12 +57,22 @@ struct Vertex {
     bool selected = false;
 };
 
+// A topological vertex may have different attributes on each side of a seam.
+struct Corner {
+    Vec2 uv;
+    Vec3 normal{}; // zero requests a normal computed from connected smooth faces
+    Vec4 tangent{0,0,0,0};
+};
+
 struct Face {
     std::vector<uint32_t> verts; // CCW winding, >= 3 verts (quads/n-gons supported natively)
     uint32_t materialIndex = 0;
     Vec3 normal{0.0f, 1.0f, 0.0f};
     bool smooth = false;
     bool selected = false;
+    std::vector<Corner> corners;
+    void reverseWinding(bool invertNormals = true);
+    void transformCorners(const Mat4& matrix, const Mat4& normalMatrix, bool reflected);
     uint32_t sourceFaceId = UINT32_MAX; // tracks provenance through modifiers for selection highlight
 };
 
@@ -86,6 +96,7 @@ struct SplitRenderVertex {
     Vec3 normal{0.0f, 1.0f, 0.0f};
     Vec2 uv{0.0f, 0.0f};
     uint32_t sourceVertex = 0;
+    Vec4 tangent{0,0,0,0};
 };
 
 struct SplitRenderMesh {
@@ -107,6 +118,7 @@ struct MeshDiagnostics {
     uint32_t quadCount = 0;
     uint32_t ngonCount = 0;
     uint32_t boundaryEdgeCount = 0;
+    uint32_t nonManifoldVertexCount = 0;
     uint32_t nonManifoldEdgeCount = 0;
     uint32_t degenerateFaceCount = 0;
     int32_t eulerCharacteristic = 0; // V - E + F
@@ -118,6 +130,8 @@ struct MeshDiagnostics {
 // auto-smooth/sharp edges, Catmull-Clark edge creases, UVs, and diagnostics.
 class Mesh {
 public:
+    // Runtime-only. A failed modifier may show its input but must never be baked or exported.
+    bool evaluationFailed = false;
     std::vector<Vertex> vertices;
     std::vector<Face> faces;
     std::unordered_set<EdgeKey, EdgeKeyHash> selectedEdges;
@@ -175,11 +189,11 @@ public:
     float edgeCrease(uint32_t a, uint32_t b) const;
 
     // Remove unused vertices and degenerate faces, remapping all edge sets cleanly.
-    void compact();
+    void compact(std::vector<int32_t>* oldToNew = nullptr);
 
     // Validation, diagnostics, and auto-repair
     bool isValid() const;
-    MeshDiagnostics diagnose() const;
+    MeshDiagnostics diagnose(const Mat4* world = nullptr) const;
     uint32_t repair();
 
     // Metric properties

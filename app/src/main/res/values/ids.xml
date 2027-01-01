@@ -1,0 +1,7 @@
+<resources>
+    <item name="next_element_action" type="id" />
+    <item name="previous_element_action" type="id" />
+    <item name="add_next_element_action" type="id" />
+    <item name="add_previous_element_action" type="id" />
+    <item name="cancel_preview_action" type="id" />
+</resources>

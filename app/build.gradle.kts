@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,22 +8,22 @@ plugins {
 
 android {
     namespace = "com.sazeri.thumbmesh"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.sazeri.thumbmesh"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        targetSdk = 36
+        versionCode = 3
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++20", "-O2", "-Wall", "-Wextra")
-                arguments += listOf("-DANDROID_STL=c++_shared")
+                arguments += listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
             }
         }
         ndk {
@@ -31,7 +33,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Keep app, JNI and library names stable. Only unused Material icons are eligible.
+            isMinifyEnabled = true
+            ndk.debugSymbolLevel = "FULL"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -61,7 +65,7 @@ android {
     }
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            merges += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
 }
@@ -80,4 +84,25 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+}
+
+// Inventory the exact runtime artifacts selected by Gradle, including transitives.
+tasks.register("releaseInventory") {
+    val runtime = configurations.named("releaseRuntimeClasspath")
+    val report = layout.buildDirectory.file("reports/release-dependencies.tsv")
+    inputs.files(runtime)
+    outputs.file(report)
+    doLast {
+        val entries = runtime.get().resolvedConfiguration.resolvedArtifacts.map { artifact ->
+            val digest = MessageDigest.getInstance("SHA-256").digest(artifact.file.readBytes())
+            val checksum = digest.joinToString("") { "%02x".format(it) }
+            "${artifact.moduleVersion.id}\t${artifact.file.name}\t$checksum"
+        }.sorted()
+        report.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText("module\tartifact\tsha256\n" + entries.joinToString("\n", postfix = "\n"))
+        }
+    }
 }

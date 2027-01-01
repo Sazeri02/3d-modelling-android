@@ -3,314 +3,60 @@
 
 #include <algorithm>
 #include <cmath>
-#include <memory>
+#include <manifold/manifold.h>
+#include <numeric>
 #include <unordered_map>
 
 namespace tmesh {
 
 namespace {
 
-// --- Balanced CSG BSP Tree implementation (with UV preservation & AABB pruning) ---
-
-constexpr float kCsgEps = 1e-4f;
-
-struct CsgVertex {
-    Vec3 pos;
-    Vec3 normal;
-    Vec2 uv;
-};
-
-struct CsgPolygon {
-    std::vector<CsgVertex> vertices;
-    uint32_t materialIndex = 0;
-    bool smooth = false;
-    uint32_t sourceFaceId = UINT32_MAX;
-    Vec3 planeNormal{};
-    float planeW = 0.0f;
-
-    bool computePlane() {
-        if (vertices.size() < 3) return false;
-        Vec3 n{};
-        for (size_t i = 0; i < vertices.size(); ++i) {
-            const Vec3& a = vertices[i].pos;
-            const Vec3& b = vertices[(i + 1) % vertices.size()].pos;
-            n.x += (a.y - b.y) * (a.z + b.z);
-            n.y += (a.z - b.z) * (a.x + b.x);
-            n.z += (a.x - b.x) * (a.y + b.y);
-        }
-        float lenSq = n.lengthSq();
-        if (lenSq < 1e-12f) return false;
-        planeNormal = n / std::sqrt(lenSq);
-        planeW = planeNormal.dot(vertices[0].pos);
-        return true;
+// Attribute vertices may be duplicated at a seam. Manifold returns the weld map
+// separately so that shared position indices survive reconstruction.
+manifold::Manifold solid(const Mesh& mesh, uint32_t faceOffset) {
+    manifold::MeshGL input;
+    input.numProp = 5;
+    for (const auto& v : mesh.vertices)
+        input.vertProperties.insert(input.vertProperties.end(), {v.pos.x, v.pos.y, v.pos.z, v.uv.x, v.uv.y});
+    for (const auto& t : mesh.triangulate()) {
+        input.triVerts.insert(input.triVerts.end(), {t.v0, t.v1, t.v2});
+        input.faceID.push_back(faceOffset + t.faceIndex);
     }
-
-    void flip() {
-        std::reverse(vertices.begin(), vertices.end());
-        for (auto& v : vertices) v.normal = -v.normal;
-        planeNormal = -planeNormal;
-        planeW = -planeW;
-    }
-};
-
-struct CsgPlane {
-    Vec3 normal{};
-    float w = 0.0f;
-
-    void flip() { normal = -normal; w = -w; }
-
-    int classify(const CsgPolygon& poly) const {
-        enum { COPLANAR = 0, FRONT = 1, BACK = 2, SPANNING = 3 };
-        int polyType = 0;
-        for (const auto& v : poly.vertices) {
-            float t = normal.dot(v.pos) - w;
-            int type = (t < -kCsgEps) ? BACK : (t > kCsgEps ? FRONT : COPLANAR);
-            polyType |= type;
-        }
-        return polyType;
-    }
-
-    void splitPolygon(
-        const CsgPolygon& poly,
-        std::vector<CsgPolygon>& coplanarFront,
-        std::vector<CsgPolygon>& coplanarBack,
-        std::vector<CsgPolygon>& front,
-        std::vector<CsgPolygon>& back
-    ) const {
-        enum { COPLANAR = 0, FRONT = 1, BACK = 2, SPANNING = 3 };
-        int polyType = 0;
-        std::vector<int> types(poly.vertices.size(), COPLANAR);
-
-        for (size_t i = 0; i < poly.vertices.size(); ++i) {
-            float t = normal.dot(poly.vertices[i].pos) - w;
-            int type = (t < -kCsgEps) ? BACK : (t > kCsgEps ? FRONT : COPLANAR);
-            polyType |= type;
-            types[i] = type;
-        }
-
-        switch (polyType) {
-            case COPLANAR:
-                if (normal.dot(poly.planeNormal) > 0.0f) coplanarFront.push_back(poly);
-                else coplanarBack.push_back(poly);
-                break;
-            case FRONT:
-                front.push_back(poly);
-                break;
-            case BACK:
-                back.push_back(poly);
-                break;
-            case SPANNING: {
-                std::vector<CsgVertex> f, b;
-                size_t n = poly.vertices.size();
-                f.reserve(n + 1);
-                b.reserve(n + 1);
-                for (size_t i = 0; i < n; ++i) {
-                    size_t j = (i + 1) % n;
-                    int ti = types[i], tj = types[j];
-                    const CsgVertex& vi = poly.vertices[i];
-                    const CsgVertex& vj = poly.vertices[j];
-                    if (ti != BACK) f.push_back(vi);
-                    if (ti != FRONT) b.push_back(vi);
-                    if ((ti | tj) == SPANNING) {
-                        float denom = normal.dot(vj.pos - vi.pos);
-                        float t = (std::fabs(denom) > 1e-8f) ? ((w - normal.dot(vi.pos)) / denom) : 0.5f;
-                        t = std::clamp(t, 0.0f, 1.0f);
-                        CsgVertex mid{
-                            lerp(vi.pos, vj.pos, t),
-                            lerp(vi.normal, vj.normal, t).normalized(poly.planeNormal),
-                            lerp(vi.uv, vj.uv, t)
-                        };
-                        f.push_back(mid);
-                        b.push_back(mid);
-                    }
-                }
-                if (f.size() >= 3) {
-                    CsgPolygon fp;
-                    fp.vertices = std::move(f);
-                    fp.materialIndex = poly.materialIndex;
-                    fp.smooth = poly.smooth;
-                    fp.sourceFaceId = poly.sourceFaceId;
-                    if (fp.computePlane()) front.push_back(std::move(fp));
-                }
-                if (b.size() >= 3) {
-                    CsgPolygon bp;
-                    bp.vertices = std::move(b);
-                    bp.materialIndex = poly.materialIndex;
-                    bp.smooth = poly.smooth;
-                    bp.sourceFaceId = poly.sourceFaceId;
-                    if (bp.computePlane()) back.push_back(std::move(bp));
-                }
-                break;
-            }
-        }
-    }
-};
-
-struct CsgNode {
-    CsgPlane plane;
-    std::unique_ptr<CsgNode> front;
-    std::unique_ptr<CsgNode> back;
-    std::vector<CsgPolygon> polygons;
-    bool hasPlane = false;
-
-    static size_t chooseBestSplitter(const std::vector<CsgPolygon>& polys) {
-        size_t n = polys.size();
-        if (n <= 4) return 0;
-        size_t samples = std::min<size_t>(n, 14);
-        size_t stride = std::max<size_t>(1, n / samples);
-        size_t testStride = std::max<size_t>(1, n / 64);
-
-        size_t bestIdx = 0;
-        int bestScore = std::numeric_limits<int>::max();
-
-        for (size_t i = 0; i < n; i += stride) {
-            CsgPlane cand{polys[i].planeNormal, polys[i].planeW};
-            int fCnt = 0, bCnt = 0, sCnt = 0;
-            for (size_t j = 0; j < n; j += testStride) {
-                int c = cand.classify(polys[j]);
-                if (c == 1) ++fCnt;
-                else if (c == 2) ++bCnt;
-                else if (c == 3) ++sCnt;
-            }
-            int score = std::abs(fCnt - bCnt) + sCnt * 3;
-            if (score < bestScore) {
-                bestScore = score;
-                bestIdx = i;
-                if (score == 0) break;
-            }
-        }
-        return bestIdx;
-    }
-
-    void build(const std::vector<CsgPolygon>& polys, int depth = 0) {
-        if (polys.empty()) return;
-        if (depth > 96) {
-            polygons.insert(polygons.end(), polys.begin(), polys.end());
-            return;
-        }
-        if (!hasPlane) {
-            size_t splitIdx = chooseBestSplitter(polys);
-            plane.normal = polys[splitIdx].planeNormal;
-            plane.w = polys[splitIdx].planeW;
-            hasPlane = true;
-        }
-        std::vector<CsgPolygon> fList, bList;
-        for (const auto& p : polys) {
-            plane.splitPolygon(p, polygons, polygons, fList, bList);
-        }
-        if (!fList.empty()) {
-            if (!front) front = std::make_unique<CsgNode>();
-            front->build(fList, depth + 1);
-        }
-        if (!bList.empty()) {
-            if (!back) back = std::make_unique<CsgNode>();
-            back->build(bList, depth + 1);
-        }
-    }
-
-    void invert() {
-        for (auto& p : polygons) p.flip();
-        plane.flip();
-        if (front) front->invert();
-        if (back) back->invert();
-        std::swap(front, back);
-    }
-
-    std::vector<CsgPolygon> clipPolygons(const std::vector<CsgPolygon>& polys) const {
-        if (!hasPlane) return polys;
-        std::vector<CsgPolygon> fList, bList;
-        for (const auto& p : polys) {
-            plane.splitPolygon(p, fList, bList, fList, bList);
-        }
-        if (front) fList = front->clipPolygons(fList);
-        if (back) bList = back->clipPolygons(bList);
-        else bList.clear();
-        fList.insert(fList.end(), bList.begin(), bList.end());
-        return fList;
-    }
-
-    void clipTo(const CsgNode& other) {
-        polygons = other.clipPolygons(polygons);
-        if (front) front->clipTo(other);
-        if (back) back->clipTo(other);
-    }
-
-    void allPolygons(std::vector<CsgPolygon>& out) const {
-        out.insert(out.end(), polygons.begin(), polygons.end());
-        if (front) front->allPolygons(out);
-        if (back) back->allPolygons(out);
-    }
-};
-
-std::vector<CsgPolygon> meshToCsgPolygons(const Mesh& mesh) {
-    std::vector<CsgPolygon> polys;
-    auto tris = mesh.triangulate();
-    polys.reserve(tris.size());
-    for (const auto& t : tris) {
-        CsgPolygon p;
-        p.materialIndex = t.materialIndex;
-        p.smooth = mesh.faces[t.faceIndex].smooth;
-        p.sourceFaceId = mesh.faces[t.faceIndex].sourceFaceId;
-        p.vertices = {
-            {mesh.vertices[t.v0].pos, mesh.vertices[t.v0].normal, mesh.vertices[t.v0].uv},
-            {mesh.vertices[t.v1].pos, mesh.vertices[t.v1].normal, mesh.vertices[t.v1].uv},
-            {mesh.vertices[t.v2].pos, mesh.vertices[t.v2].normal, mesh.vertices[t.v2].uv}
-        };
-        if (p.computePlane()) {
-            polys.push_back(std::move(p));
-        }
-    }
-    return polys;
+    return manifold::Manifold(input);
 }
 
-Mesh csgPolygonsToMesh(const std::vector<CsgPolygon>& polys, bool smoothShading, float autoSmoothAngle) {
+Mesh fromSolid(const manifold::MeshGL& data, const Mesh& a, const Mesh& b) {
     Mesh out;
-    out.smoothShading = smoothShading;
-    out.autoSmoothAngleDeg = autoSmoothAngle;
-
-    struct QuantKey {
-        int64_t x, y, z;
-        bool operator==(const QuantKey& o) const { return x == o.x && y == o.y && z == o.z; }
+    out.smoothShading = a.smoothShading;
+    out.autoSmoothAngleDeg = a.autoSmoothAngleDeg;
+    std::vector<uint32_t> parent(data.NumVert());
+    std::iota(parent.begin(), parent.end(), 0u);
+    auto root = [&](uint32_t i) {
+        while (parent[i] != i) i = parent[i];
+        return i;
     };
-    struct QuantHash {
-        size_t operator()(const QuantKey& k) const {
-            return (static_cast<size_t>(k.x) * 73856093u) ^
-                   (static_cast<size_t>(k.y) * 19349663u) ^
-                   (static_cast<size_t>(k.z) * 83492791u);
-        }
-    };
-    std::unordered_map<QuantKey, uint32_t, QuantHash> vMap;
-    vMap.reserve(polys.size() * 2);
-
-    auto getVert = [&](const CsgVertex& v) -> uint32_t {
-        QuantKey k{
-            static_cast<int64_t>(std::llround(v.pos.x * 20000.0)),
-            static_cast<int64_t>(std::llround(v.pos.y * 20000.0)),
-            static_cast<int64_t>(std::llround(v.pos.z * 20000.0))
-        };
-        auto it = vMap.find(k);
-        if (it != vMap.end()) return it->second;
-        uint32_t idx = out.addVertex(v.pos, false, v.uv);
-        vMap.emplace(k, idx);
-        return idx;
-    };
-
-    for (const auto& p : polys) {
-        if (p.vertices.size() < 3) continue;
-        std::vector<uint32_t> fv;
-        fv.reserve(p.vertices.size());
-        for (const auto& v : p.vertices) {
-            uint32_t idx = getVert(v);
-            if (fv.empty() || fv.back() != idx) fv.push_back(idx);
-        }
-        if (fv.size() >= 2 && fv.front() == fv.back()) fv.pop_back();
-        if (fv.size() >= 3) {
-            uint32_t nfi = out.addFace(fv, p.materialIndex, false);
-            out.faces[nfi].smooth = p.smooth;
-            out.faces[nfi].sourceFaceId = p.sourceFaceId;
+    for (size_t i = 0; i < data.mergeFromVert.size(); ++i)
+        parent[root(data.mergeFromVert[i])] = root(data.mergeToVert[i]);
+    std::vector<uint32_t> index(parent.size(), UINT32_MAX);
+    for (uint32_t i = 0; i < data.NumVert(); ++i) {
+        const float* v = data.vertProperties.data() + i * data.numProp;
+        uint32_t j = root(i);
+        if (index[j] == UINT32_MAX)
+            index[j] = out.addVertex({v[0],v[1],v[2]}, false, data.numProp >= 5 ? Vec2{v[3],v[4]} : Vec2{});
+    }
+    for (uint32_t i = 0; i < data.NumTri(); ++i) {
+        const auto* tri = data.triVerts.data() + i*3;
+        const uint32_t id = i < data.faceID.size() ? data.faceID[i] : UINT32_MAX;
+        const Face* f = id < a.faces.size() ? &a.faces[id] :
+            id < a.faces.size()+b.faces.size() ? &b.faces[id-a.faces.size()] : nullptr;
+        uint32_t face = out.addFace({index[root(tri[0])], index[root(tri[1])], index[root(tri[2])]},
+                                    f ? f->materialIndex : 0, false);
+        if (f && face < out.faces.size()) {
+            out.faces[face].smooth = f->smooth;
+            if (id < a.faces.size()) out.faces[face].sourceFaceId = f->sourceFaceId;
         }
     }
-    out.compact();
+    out.recomputeNormals();
     return out;
 }
 
@@ -332,7 +78,7 @@ Mesh mirrorSingleAxis(const Mesh& input, int axis, bool clip, float mergeThresho
     }
 
     for (auto& v : out.vertices) {
-        if (clip && v.pos[axis] < 0.0f) v.pos[axis] = 0.0f;
+        if (clip && std::fabs(v.pos[axis]) <= mergeThreshold) v.pos[axis] = 0.0f;
     }
 
     // Remove internal faces lying completely on the symmetry plane BEFORE mirroring
@@ -639,64 +385,31 @@ Mesh computeBooleanCSG(const Mesh& a, const Mesh& b, BooleanOp op) {
     if (a.faces.empty()) return (op == BooleanOp::Union) ? b : Mesh{};
     if (b.faces.empty()) return (op == BooleanOp::Intersect) ? Mesh{} : a;
 
-    // Fast AABB early-out for non-overlapping meshes
-    AABB boxA = a.bounds();
-    AABB boxB = b.bounds();
-    if (!boxA.intersects(boxB, 1e-4f)) {
-        if (op == BooleanOp::Union) {
-            Mesh combined = a;
-            combined.append(b, Mat4::identity(), 0);
-            return combined;
-        }
-        if (op == BooleanOp::Subtract) {
-            return a;
-        }
-        return Mesh{};
-    }
+    auto refuse = [&] {
+        Mesh unchanged = a;
+        unchanged.evaluationFailed = true;
+        return unchanged;
+    };
+    if (a.evaluationFailed || b.evaluationFailed) return refuse();
+    const auto left = solid(a, 0);
+    const auto right = solid(b, static_cast<uint32_t>(a.faces.size()));
+    using Error = manifold::Manifold::Error;
+    if (left.Status() != Error::NoError || right.Status() != Error::NoError) return refuse();
+    auto result = op == BooleanOp::Union ? left + right :
+                  op == BooleanOp::Subtract ? left - right : left ^ right;
+    if (result.Status() != Error::NoError) return refuse();
+    Mesh out = fromSolid(result.GetMeshGL(), a, b);
+    if (!out.faces.empty() && !out.diagnose().watertight) return refuse();
+    return out;
+}
 
-    auto polyA = meshToCsgPolygons(a);
-    auto polyB = meshToCsgPolygons(b);
-    if (polyA.empty()) return (op == BooleanOp::Union) ? b : Mesh{};
-    if (polyB.empty()) return (op == BooleanOp::Intersect) ? Mesh{} : a;
-
-    CsgNode nodeA, nodeB;
-    nodeA.build(polyA);
-    nodeB.build(polyB);
-
-    std::vector<CsgPolygon> result;
-    if (op == BooleanOp::Union) {
-        nodeA.clipTo(nodeB);
-        nodeB.clipTo(nodeA);
-        nodeB.invert();
-        nodeB.clipTo(nodeA);
-        nodeB.invert();
-        // Fixed: collect disjoint clipped sets directly without doubling nodeA!
-        nodeA.allPolygons(result);
-        nodeB.allPolygons(result);
-    } else if (op == BooleanOp::Subtract) {
-        nodeA.invert();
-        nodeA.clipTo(nodeB);
-        nodeB.clipTo(nodeA);
-        nodeB.invert();
-        nodeB.clipTo(nodeA);
-        nodeB.invert();
-        nodeA.invert();
-        nodeB.invert();
-        nodeA.allPolygons(result);
-        nodeB.allPolygons(result);
-    } else { // Intersect
-        nodeA.invert();
-        nodeB.clipTo(nodeA);
-        nodeB.invert();
-        nodeA.clipTo(nodeB);
-        nodeB.clipTo(nodeA);
-        nodeA.invert();
-        nodeB.invert();
-        nodeA.allPolygons(result);
-        nodeB.allPolygons(result);
-    }
-
-    return csgPolygonsToMesh(result, a.smoothShading, a.autoSmoothAngleDeg);
+bool trimClosedMesh(Mesh& mesh, Vec3 normal, float offset) {
+    auto result = solid(mesh, 0).TrimByPlane({normal.x, normal.y, normal.z}, offset);
+    if (result.Status() != manifold::Manifold::Error::NoError || result.IsEmpty()) return false;
+    auto trimmed = fromSolid(result.GetMeshGL(), mesh, Mesh{});
+    if (!trimmed.diagnose().watertight) return false;
+    mesh = std::move(trimmed);
+    return true;
 }
 
 Mesh evaluateModifier(const Mesh& input, const Modifier& mod, const Mesh* booleanTargetLocal) {
@@ -727,7 +440,8 @@ Mesh evaluateModifier(const Mesh& input, const Modifier& mod, const Mesh* boolea
                 }
             }
             if (!copy.selectedEdges.empty()) {
-                ops::bevelEdges(copy, mod.bevelWidth, mod.bevelSegments, mod.bevelProfile);
+                if (!ops::bevelEdges(copy, mod.bevelWidth, mod.bevelSegments, mod.bevelProfile).ok)
+                    copy.evaluationFailed = true;
             }
             return copy;
         }

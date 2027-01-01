@@ -1,4 +1,12 @@
+#include <map>
+#include <numeric>
 #include "thumbmesh/io.hpp"
+#include "thumbmesh/history.hpp"
+#if defined(__unix__) || defined(__APPLE__)
+#include <unistd.h>
+#include <fcntl.h>
+#include <cerrno>
+#endif
 #include "thumbmesh/ops.hpp"
 
 #include <algorithm>
@@ -433,8 +441,8 @@ bool importGLTFJsonAndBuffers(
     uint32_t matOffset = static_cast<uint32_t>(outScene.materials.size());
     if (const auto* mats = root.get("materials"); mats && mats->type == JsonVal::Array) {
         for (const auto& mv : mats->arr) {
-            Vec4 col{0.78f, 0.80f, 0.85f, 1.0f};
-            float met = 0.0f, rough = 0.5f;
+            Vec4 col{1,1,1,1};
+            float met = 1, rough = 1;
             if (const auto* pbr = mv.get("pbrMetallicRoughness")) {
                 if (const auto* bcf = pbr->get("baseColorFactor"); bcf && bcf->arr.size() >= 4) {
                     col = {bcf->arr[0].asFloat(0.8f), bcf->arr[1].asFloat(0.8f), bcf->arr[2].asFloat(0.8f), bcf->arr[3].asFloat(1.0f)};
@@ -444,14 +452,41 @@ bool importGLTFJsonAndBuffers(
             }
             const auto* mn = mv.get("name");
             uint32_t idx = outScene.addMaterial(mn ? mn->asStr("Material") : "Material", col, met, rough);
+            const auto* pbr = mv.get("pbrMetallicRoughness");
+            if (const auto* binding = pbr ? pbr->get("baseColorTexture") : nullptr) {
+                auto entry = [&](const char* key, const JsonVal* index) -> const JsonVal* {
+                    auto list = root.get(key);
+                    int i = index ? index->asInt(-1) : -1;
+                    return list && i>=0 && size_t(i)<list->arr.size() ? &list->arr[i] : nullptr;
+                };
+                auto texture = entry("textures", binding->get("index"));
+                auto image = texture ? entry("images", texture->get("source")) : nullptr;
+                if (!image || (binding->get("texCoord") && binding->get("texCoord")->asInt()!=0)) return false;
+                auto data = std::make_shared<ImageData>();
+                if (auto view = entry("bufferViews", image->get("bufferView"))) {
+                    int b = view->get("buffer") ? view->get("buffer")->asInt() : 0;
+                    size_t off = view->get("byteOffset") ? view->get("byteOffset")->asInt() : 0;
+                    size_t len = view->get("byteLength") ? view->get("byteLength")->asInt() : 0;
+                    if (b<0 || size_t(b)>=buffers.size() || off>buffers[b].size() || len>buffers[b].size()-off ||
+                        len>32*1024*1024 || !image->get("mimeType")) return false;
+                    data->mime = image->get("mimeType")->asStr();
+                    data->bytes.assign(buffers[b].begin()+off,buffers[b].begin()+off+len);
+                } else if (auto uri = image->get("uri")) {
+                    auto sep = uri->s.find(";base64,");
+                    if (!uri->s.starts_with("data:") || sep==std::string::npos) return false;
+                    data->mime = uri->s.substr(5,sep-5);
+                    data->bytes = decodeBase64(uri->s.substr(sep+8));
+                }
+                if ((data->mime!="image/png" && data->mime!="image/jpeg") ||
+                    data->bytes.empty() || data->bytes.size()>32*1024*1024) return false;
+                outScene.materials[idx].baseColorImage = data;
+            }
             if (const auto* ef = mv.get("emissiveFactor"); ef && ef->arr.size() >= 3) {
                 outScene.materials[idx].emissive = {ef->arr[0].asFloat(), ef->arr[1].asFloat(), ef->arr[2].asFloat()};
             }
         }
     }
-    if (outScene.materials.empty()) {
-        outScene.addMaterial("Default", {0.78f, 0.80f, 0.85f, 1.0f}, 0.08f, 0.45f);
-    }
+    uint32_t defaultMaterial = UINT32_MAX;
 
     const auto* views = root.get("bufferViews");
     const auto* accs = root.get("accessors");
@@ -482,6 +517,30 @@ bool importGLTFJsonAndBuffers(
         return res;
     };
 
+    auto readAccessorVec4 = [&](int accIdx) -> std::vector<Vec4> {
+        std::vector<Vec4> res;
+        if (accIdx < 0 || accIdx >= static_cast<int>(accs->arr.size())) return res;
+        const auto& a = accs->arr[static_cast<size_t>(accIdx)];
+        int bvIdx = a.get("bufferView") ? a.get("bufferView")->asInt(-1) : -1;
+        size_t count = a.get("count") ? static_cast<size_t>(std::max(0, a.get("count")->asInt(0))) : 0;
+        if (bvIdx < 0 || bvIdx >= static_cast<int>(views->arr.size()) || count == 0 || count > 5000000) return res;
+        const auto& bv = views->arr[static_cast<size_t>(bvIdx)];
+        int bufIdx = bv.get("buffer") ? bv.get("buffer")->asInt(0) : 0;
+        if (bufIdx < 0 || bufIdx >= static_cast<int>(buffers.size())) return res;
+        const auto& bin = buffers[static_cast<size_t>(bufIdx)];
+        size_t off = (bv.get("byteOffset") ? static_cast<size_t>(std::max(0, bv.get("byteOffset")->asInt(0))) : 0) +
+                     (a.get("byteOffset") ? static_cast<size_t>(std::max(0, a.get("byteOffset")->asInt(0))) : 0);
+        size_t stride = bv.get("byteStride") ? static_cast<size_t>(std::max(0, bv.get("byteStride")->asInt(0))) : 0;
+        if (stride < sizeof(Vec4)) stride = sizeof(Vec4);
+        if (off + (count - 1) * stride + sizeof(Vec4) > bin.size()) return res;
+        res.resize(count);
+        for (size_t i = 0; i < count; ++i) {
+            std::memcpy(&res[i], bin.data() + off + i * stride, sizeof(Vec4));
+            if (!res[i].isFinite()) res[i] = {};
+        }
+        return res;
+    };
+
     auto readAccessorVec2 = [&](int accIdx) -> std::vector<Vec2> {
         std::vector<Vec2> res;
         if (accIdx < 0 || accIdx >= static_cast<int>(accs->arr.size())) return res;
@@ -496,12 +555,23 @@ bool importGLTFJsonAndBuffers(
         size_t off = (bv.get("byteOffset") ? static_cast<size_t>(std::max(0, bv.get("byteOffset")->asInt(0))) : 0) +
                      (a.get("byteOffset") ? static_cast<size_t>(std::max(0, a.get("byteOffset")->asInt(0))) : 0);
         size_t stride = bv.get("byteStride") ? static_cast<size_t>(std::max(0, bv.get("byteStride")->asInt(0))) : 0;
-        if (stride < sizeof(Vec2)) stride = sizeof(Vec2);
-        if (off + (count - 1) * stride + sizeof(Vec2) > bin.size()) return res;
-        res.resize(count);
+        int type = a.get("componentType") ? a.get("componentType")->asInt() : 0;
+        if (type!=5126 && ((type!=5121 && type!=5123) || !a.get("normalized") || !a.get("normalized")->b)) return {};
+        size_t step = type==5126 ? 8 : type==5123 ? 4 : 2;
+        if (!stride) stride = step;
+        if (stride < step || off + (count - 1) * stride + step > bin.size()) return {};
         for (size_t i = 0; i < count; ++i) {
-            std::memcpy(&res[i], bin.data() + off + i * stride, sizeof(Vec2));
-            if (!res[i].isFinite()) res[i] = {};
+            auto bytes = bin.data()+off+i*stride;
+            Vec2 uv;
+            if (type==5126) std::memcpy(&uv,bytes,8);
+            else if (type==5121) uv = {bytes[0]/255.f,bytes[1]/255.f};
+            else {
+                uint16_t v[2];
+                std::memcpy(v,bytes,4);
+                uv = {v[0]/65535.f,v[1]/65535.f};
+            }
+            if (!uv.isFinite()) return {};
+            res.push_back(uv);
         }
         return res;
     };
@@ -538,15 +608,38 @@ bool importGLTFJsonAndBuffers(
         return res;
     };
 
+    const auto* nodes = root.get("nodes");
+    std::unordered_set<int> reachable, usedMeshes;
+    const auto* scenes = root.get("scenes");
+    if (scenes && !scenes->arr.empty()) {
+        int selected = root.get("scene") ? root.get("scene")->asInt(0) : 0;
+        if (selected<0 || size_t(selected)>=scenes->arr.size() || !nodes) return false;
+        auto roots = scenes->arr[selected].get("nodes");
+        if (!roots) return false;
+        std::vector<int> stack;
+        for (auto& r : roots->arr) stack.push_back(r.asInt(-1));
+        while (!stack.empty()) {
+            int i = stack.back();
+            stack.pop_back();
+            if (i<0 || size_t(i)>=nodes->arr.size() || !reachable.insert(i).second) return false;
+            const auto& node = nodes->arr[i];
+            if (auto m = node.get("mesh")) usedMeshes.insert(m->asInt(-1));
+            if (auto ch = node.get("children"))
+                for (const auto& c : ch->arr) stack.push_back(c.asInt(-1));
+        }
+        if (usedMeshes.empty()) return false;
+    }
     // Build all glTF meshes first
     std::vector<Mesh> parsedMeshes(meshes->arr.size());
     std::vector<std::string> meshNames(meshes->arr.size());
     for (size_t mi = 0; mi < meshes->arr.size(); ++mi) {
+        if (!reachable.empty() && !usedMeshes.count(mi)) continue;
         const auto& mv = meshes->arr[mi];
         meshNames[mi] = mv.get("name") ? mv.get("name")->asStr("GLB Mesh") : ("Mesh " + std::to_string(mi + 1));
         const auto* prims = mv.get("primitives");
         if (!prims || prims->type != JsonVal::Array) continue;
         Mesh built;
+        std::map<std::array<float,3>,uint32_t> welded;
         built.smoothShading = true;
         built.autoSmoothAngleDeg = 42.0f;
         for (const auto& pv : prims->arr) {
@@ -557,32 +650,49 @@ bool importGLTFJsonAndBuffers(
             if (const auto* uvAcc = attrs->get("TEXCOORD_0")) {
                 uvs = readAccessorVec2(uvAcc->asInt(-1));
             }
-            uint32_t baseV = static_cast<uint32_t>(built.vertices.size());
-            for (size_t i = 0; i < positions.size(); ++i) {
-                Vec2 uv = (i < uvs.size()) ? uvs[i] : Vec2{0, 0};
-                built.addVertex(positions[i], false, uv);
+            std::vector<Vec3> normals;
+            std::vector<Vec4> tangents;
+            if (auto t = attrs->get("TANGENT")) {
+                tangents = readAccessorVec4(t->asInt(-1));
+                if (tangents.size()!=positions.size()) return false;
             }
-
-            uint32_t matIdx = pv.get("material") ? (matOffset + static_cast<uint32_t>(std::max(0, pv.get("material")->asInt(0)))) : 0;
-            if (matIdx >= outScene.materials.size()) matIdx = 0;
-
-            if (const auto* idxVal = pv.get("indices")) {
-                auto inds = readAccessorIndices(idxVal->asInt(-1));
-                for (size_t i = 0; i + 2 < inds.size(); i += 3) {
-                    if (inds[i] < positions.size() && inds[i + 1] < positions.size() && inds[i + 2] < positions.size()) {
-                        built.addFace({baseV + inds[i], baseV + inds[i + 1], baseV + inds[i + 2]}, matIdx, false);
-                    }
-                }
+            if (auto n = attrs->get("NORMAL")) normals = readAccessorVec3(n->asInt(-1));
+            if (positions.empty() || (attrs->get("NORMAL") && normals.size()!=positions.size()) ||
+                (attrs->get("TEXCOORD_0") && uvs.size()!=positions.size())) return false;
+            std::vector<uint32_t> local;
+            for (size_t i=0; i<positions.size(); ++i) {
+                auto p = positions[i];
+                auto [it, added] = welded.try_emplace({p.x,p.y,p.z},0);
+                if (added) it->second = built.addVertex(p,false,uvs.empty()?Vec2{}:uvs[i]);
+                local.push_back(it->second);
+            }
+            uint32_t matIdx;
+            if (auto ref = pv.get("material")) {
+                matIdx = matOffset + ref->asInt(-1);
+                if (matIdx<matOffset || matIdx>=outScene.materials.size()) return false;
             } else {
-                for (size_t i = 0; i + 2 < positions.size(); i += 3) {
-                    built.addFace({baseV + static_cast<uint32_t>(i), baseV + static_cast<uint32_t>(i + 1), baseV + static_cast<uint32_t>(i + 2)}, matIdx, false);
-                }
+                if (defaultMaterial==UINT32_MAX) defaultMaterial = outScene.addMaterial("Default",{1,1,1,1},1,1);
+                matIdx = defaultMaterial;
+            }
+            std::vector<uint32_t> indices;
+            if (auto ref = pv.get("indices")) indices = readAccessorIndices(ref->asInt(-1));
+            else {
+                indices.resize(positions.size());
+                std::iota(indices.begin(),indices.end(),0u);
+            }
+            int mode = pv.get("mode") ? pv.get("mode")->asInt() : 4;
+            if (mode<4 || mode>6 || indices.size()<3 || (mode==4 && indices.size()%3)) return false;
+            for (size_t i=2; i<indices.size(); i+=mode==4 ? 3 : 1) {
+                uint32_t a=indices[mode==6 ? 0 : i-2], b=indices[i-1], c=indices[i];
+                if (mode==5 && (i&1)) std::swap(a,b);
+                if (std::max({a,b,c})>=local.size()) return false;
+                if (local[a]==local[b] || local[b]==local[c] || local[c]==local[a]) continue;
+                auto fi = built.addFace({local[a],local[b],local[c]},matIdx,false);
+                if (!uvs.empty() || !normals.empty()) for (auto v : {a,b,c})
+                    built.faces[fi].corners.push_back({uvs.empty()?Vec2{}:uvs[v],normals.empty()?Vec3{}:normals[v],tangents.empty()?Vec4{0,0,0,0}:tangents[v]});
             }
         }
         if (!built.faces.empty()) {
-            // Weld split seam vertices & reconstruct coplanar quads so imported assets are immediately editable!
-            ops::weldAllByDistance(built, 1e-4f);
-            ops::quadrangulateSelection(built, 1.5f);
             built.recomputeNormals();
             parsedMeshes[mi] = std::move(built);
         }
@@ -590,7 +700,6 @@ bool importGLTFJsonAndBuffers(
 
     // Reconstruct glTF node hierarchy & transforms!
     size_t addedCount = 0;
-    const auto* nodes = root.get("nodes");
     if (nodes && nodes->type == JsonVal::Array && !nodes->arr.empty()) {
         std::vector<int> parentNodeIdx(nodes->arr.size(), -1);
         for (size_t ni = 0; ni < nodes->arr.size(); ++ni) {
@@ -629,53 +738,31 @@ bool importGLTFJsonAndBuffers(
             }
         }
 
-        auto nodeWorld = [&](size_t ni) -> Mat4 {
-            Mat4 w = Mat4::identity();
-            int cur = static_cast<int>(ni);
-            int guard = 64;
-            while (cur >= 0 && guard-- > 0) {
-                w = nodeLocal[static_cast<size_t>(cur)] * w;
-                cur = parentNodeIdx[static_cast<size_t>(cur)];
-            }
-            return w;
-        };
-
-        // Create SceneObjects for mesh-bearing nodes and preserve parent-child links where parents also have meshes
-        std::unordered_map<int, uint32_t> nodeToObjId;
-        for (size_t ni = 0; ni < nodes->arr.size(); ++ni) {
-            const auto& nv = nodes->arr[ni];
-            const auto* meshRef = nv.get("mesh");
-            if (!meshRef) continue;
-            int mi = meshRef->asInt(-1);
-            if (mi < 0 || mi >= static_cast<int>(parsedMeshes.size()) || parsedMeshes[static_cast<size_t>(mi)].faces.empty()) continue;
-
-            std::string nodeName = nv.get("name") ? nv.get("name")->asStr(meshNames[static_cast<size_t>(mi)]) : meshNames[static_cast<size_t>(mi)];
-            uint32_t objId = outScene.addPrimitive(PrimitiveType::Cube, nodeName);
-            if (auto* o = outScene.findObject(objId)) {
-                o->baseMesh = parsedMeshes[static_cast<size_t>(mi)];
-                Vec3 t, s; Quat r;
-                nodeWorld(ni).decomposeTRS(t, r, s);
-                o->position = t;
-                o->rotationDeg = r.toEulerDegrees();
-                o->scale = s;
-                o->markDirty();
-                nodeToObjId[static_cast<int>(ni)] = objId;
-                ++addedCount;
-            }
+        std::unordered_map<int,uint32_t> ids;
+        uint32_t lastMesh = 0;
+        for (size_t ni=0; ni<nodes->arr.size(); ++ni) {
+            if (!reachable.empty() && !reachable.count(ni)) continue;
+            const auto& node = nodes->arr[ni];
+            auto ref = node.get("mesh");
+            int mi = ref ? ref->asInt(-1) : -1;
+            if (ref && (mi<0 || size_t(mi)>=parsedMeshes.size() || parsedMeshes[mi].faces.empty())) return false;
+            auto name = node.get("name") ? node.get("name")->asStr() : ref ? meshNames[mi] : "Group";
+            uint32_t id = outScene.addPrimitive(PrimitiveType::Cube,name);
+            auto* obj = outScene.findObject(id);
+            obj->baseMesh = ref ? parsedMeshes[mi] : Mesh{};
+            Quat q;
+            nodeLocal[ni].decomposeTRS(obj->position,q,obj->scale);
+            obj->rotationDeg = q.toEulerDegrees();
+            obj->markDirty();
+            ids[ni] = id;
+            if (ref) { ++addedCount; lastMesh = id; }
         }
-
-        // Wire parent relationships preserving exact world transforms
-        for (const auto& [ni, objId] : nodeToObjId) {
-            int p = parentNodeIdx[static_cast<size_t>(ni)];
-            while (p >= 0 && !nodeToObjId.count(p)) p = parentNodeIdx[static_cast<size_t>(p)];
-            if (p >= 0) {
-                outScene.setParent(objId, nodeToObjId[p], true);
-            }
+        for (const auto& [ni, id] : ids) {
+            int parent = parentNodeIdx[ni];
+            if (ids.count(parent) && !outScene.setParent(id,ids[parent],false)) return false;
         }
-    }
-
-    // Fallback if glTF had meshes without nodes
-    if (addedCount == 0) {
+        if (lastMesh) outScene.activeObjectId = lastMesh;
+    } else {
         for (size_t mi = 0; mi < parsedMeshes.size(); ++mi) {
             if (parsedMeshes[mi].faces.empty()) continue;
             uint32_t id = outScene.addPrimitive(PrimitiveType::Cube, meshNames[mi]);
@@ -833,42 +920,55 @@ bool decompressBytes(const uint8_t* data, size_t size, std::vector<uint8_t>& out
 }
 
 bool writeFileAtomic(const std::string& path, const void* data, size_t size) {
-    std::string tmpPath = path + ".tmp";
-    {
-        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
-        if (!out) return false;
-        if (size > 0) {
-            out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
-        }
-        out.flush();
-        if (!out.good()) {
-            out.close();
-            std::error_code ec;
-            std::filesystem::remove(tmpPath, ec);
-            return false;
-        }
+    // Never fall back to overwriting the destination in place.
+#if defined(__unix__) || defined(__APPLE__)
+    std::string tmp = path + ".XXXXXX";
+    int fd = mkstemp(tmp.data());
+    if (fd < 0) return false;
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    size_t written = 0;
+    while (written < size) {
+        ssize_t n = ::write(fd, bytes + written, size - written);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        written += static_cast<size_t>(n);
     }
+    bool ok = written == size && fsync(fd) == 0;
+    if (close(fd) != 0 || !ok || ::rename(tmp.c_str(), path.c_str()) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    auto parent = std::filesystem::path(path).parent_path();
+    int dir = open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_DIRECTORY);
+    if (dir < 0) return false;
+    ok = fsync(dir) == 0;
+    close(dir);
+    return ok;
+#else
+    std::ofstream out(path + ".tmp", std::ios::binary | std::ios::trunc);
+    out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+    out.close();
+    if (!out) return false;
     std::error_code ec;
-    std::filesystem::rename(tmpPath, path, ec);
-    if (ec) {
-        // Fallback if cross-device rename fails: copy & replace
-        std::filesystem::copy_file(tmpPath, path, std::filesystem::copy_options::overwrite_existing, ec);
-        std::error_code ec2;
-        std::filesystem::remove(tmpPath, ec2);
-        return !ec;
-    }
-    return true;
+    std::filesystem::rename(path + ".tmp", path, ec);
+    return !ec;
+#endif
 }
 
 // --- Native .tmesh Binary Format (v2 portable + CRC32, backward-compatible with v1) ---
 
 std::vector<uint8_t> serializeScene(const Scene& scene) {
+    if (scene.session.active) {
+        Scene committed = scene;
+        committed.cancelSession();
+        return serializeScene(committed);
+    }
     std::vector<uint8_t> buf;
     buf.reserve(4096);
 
     const char magic[4] = {'T', 'M', 'S', 'H'};
     writeBytes(buf, magic, 4);
-    writeU32(buf, 2u); // version 2
+    writeU32(buf, 4u); // corner attributes and embedded base colour images
 
     writeStr(buf, scene.name);
     writeU32(buf, scene.activeObjectId);
@@ -885,6 +985,11 @@ std::vector<uint8_t> serializeScene(const Scene& scene) {
         writeF32(buf, m.metallic);
         writeF32(buf, m.roughness);
         writeVec3(buf, m.emissive);
+        writeU32(buf, m.baseColorImage ? static_cast<uint32_t>(m.baseColorImage->bytes.size()) : 0);
+        if (m.baseColorImage) {
+            writeStr(buf, m.baseColorImage->mime);
+            writeBytes(buf, m.baseColorImage->bytes.data(), m.baseColorImage->bytes.size());
+        }
     }
 
     writeU32(buf, static_cast<uint32_t>(scene.objects.size()));
@@ -913,23 +1018,36 @@ std::vector<uint8_t> serializeScene(const Scene& scene) {
             for (uint32_t vi : f.verts) writeU32(buf, vi);
             writeU32(buf, f.materialIndex);
             uint8_t fFlags = (f.selected ? 1 : 0) | (f.smooth ? 2 : 0);
-            writeU8(buf, fFlags);
+            const bool corners = f.corners.size() == f.verts.size();
+            writeU8(buf, fFlags | (corners ? 4 : 0));
+            if (corners) for (const auto& c : f.corners) {
+                writeVec2(buf,c.uv);
+                writeVec3(buf,c.normal);
+                writeVec4(buf,c.tangent);
+            }
         }
 
-        writeU32(buf, static_cast<uint32_t>(o.baseMesh.selectedEdges.size()));
-        for (const auto& ek : o.baseMesh.selectedEdges) {
-            writeU32(buf, ek.a); writeU32(buf, ek.b);
-        }
-
-        writeU32(buf, static_cast<uint32_t>(o.baseMesh.sharpEdges.size()));
-        for (const auto& ek : o.baseMesh.sharpEdges) {
-            writeU32(buf, ek.a); writeU32(buf, ek.b);
-        }
-
-        writeU32(buf, static_cast<uint32_t>(o.baseMesh.edgeCreases.size()));
-        for (const auto& [ek, c] : o.baseMesh.edgeCreases) {
-            writeU32(buf, ek.a); writeU32(buf, ek.b); writeF32(buf, c);
-        }
+        // History matches exact snapshot bytes. Hash iteration order can
+        // change after reading the same edges back, including after Redo.
+        std::vector<EdgeKey> edges;
+        auto writeEdges = [&](bool withCreases) {
+            std::sort(edges.begin(), edges.end(), [](const EdgeKey& a, const EdgeKey& b) {
+                return a.a != b.a ? a.a < b.a : a.b < b.b;
+            });
+            writeU32(buf, static_cast<uint32_t>(edges.size()));
+            for (const auto& key : edges) {
+                writeU32(buf, key.a);
+                writeU32(buf, key.b);
+                if (withCreases) writeF32(buf, o.baseMesh.edgeCreases.at(key));
+            }
+        };
+        edges.assign(o.baseMesh.selectedEdges.begin(), o.baseMesh.selectedEdges.end());
+        writeEdges(false);
+        edges.assign(o.baseMesh.sharpEdges.begin(), o.baseMesh.sharpEdges.end());
+        writeEdges(false);
+        edges.clear();
+        for (const auto& entry : o.baseMesh.edgeCreases) edges.push_back(entry.first);
+        writeEdges(true);
 
         writeU32(buf, static_cast<uint32_t>(o.modifiers.size()));
         for (const auto& mod : o.modifiers) {
@@ -948,9 +1066,9 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
     char magic[4]{};
     if (!r.readBytes(magic, 4) || std::memcmp(magic, "TMSH", 4) != 0) return false;
     uint32_t version = 0;
-    if (!r.readU32(version) || (version != 1 && version != 2)) return false;
+    if (!r.readU32(version) || (version != 1 && version != 2 && version != 4)) return false;
 
-    if (version == 2) {
+    if (version >= 2) {
         if (size < 16) return false;
         uint32_t storedCrc = 0;
         std::memcpy(&storedCrc, data + size - 4, 4);
@@ -958,6 +1076,7 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
     }
 
     Scene parsed;
+    parsed.evaluationBudgetBytes = outScene.evaluationBudgetBytes;
     parsed.clear();
     if (!r.readStr(parsed.name)) return false;
     if (!r.readU32(parsed.activeObjectId)) return false;
@@ -965,7 +1084,7 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
     if (!r.readU8(selMode)) return false;
     parsed.selectMode = static_cast<SelectMode>(std::min<uint8_t>(selMode, 3));
 
-    if (version == 2) {
+    if (version >= 2) {
         uint8_t piv = 0, ori = 0;
         if (!r.readU8(piv) || !r.readU8(ori) || !r.readVec3(parsed.cursor3D)) return false;
         parsed.pivotMode = static_cast<PivotMode>(std::min<uint8_t>(piv, 3));
@@ -978,8 +1097,18 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
         Material m;
         if (!r.readU32(m.id) || !r.readStr(m.name) || !r.readVec4(m.baseColor) ||
             !r.readF32(m.metallic) || !r.readF32(m.roughness)) return false;
-        if (version == 2) {
+        if (version >= 2) {
             if (!r.readVec3(m.emissive)) return false;
+        }
+        if (version >= 4) {
+            uint32_t length;
+            if (!r.readU32(length) || length > 32*1024*1024 || length > size) return false;
+            if (length) {
+                auto img = std::make_shared<ImageData>();
+                img->bytes.resize(length);
+                if (!r.readStr(img->mime) || !r.readBytes(img->bytes.data(),length)) return false;
+                m.baseColorImage = img;
+            }
         }
         parsed.materials.push_back(std::move(m));
     }
@@ -995,7 +1124,7 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
         o.visible = (flags & 1) != 0;
         o.locked = (flags & 2) != 0;
         o.baseMesh.smoothShading = (flags & 4) != 0;
-        if (version == 2) {
+        if (version >= 2) {
             if (!r.readF32(o.baseMesh.autoSmoothAngleDeg)) return false;
         }
 
@@ -1005,7 +1134,7 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
         for (uint32_t vi = 0; vi < vCount; ++vi) {
             Vec3 pos; Vec2 uv{0, 0}; uint8_t vsel = 0;
             if (!r.readVec3(pos)) return false;
-            if (version == 2 && !r.readVec2(uv)) return false;
+            if (version >= 2 && !r.readVec2(uv)) return false;
             if (!r.readU8(vsel)) return false;
             o.baseMesh.addVertex(pos, vsel != 0, uv);
         }
@@ -1015,7 +1144,7 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
         o.baseMesh.faces.reserve(fCount);
         for (uint32_t fi = 0; fi < fCount; ++fi) {
             uint32_t nv = 0;
-            if (!r.readU32(nv) || nv < 3 || nv > 1024) return false;
+            if (!r.readU32(nv) || nv < 3 || nv > 65536) return false;
             std::vector<uint32_t> fv(nv);
             for (uint32_t k = 0; k < nv; ++k) {
                 if (!r.readU32(fv[k]) || fv[k] >= vCount) return false;
@@ -1023,7 +1152,12 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
             uint32_t matIdx = 0; uint8_t fFlags = 0;
             if (!r.readU32(matIdx) || !r.readU8(fFlags)) return false;
             uint32_t nfi = o.baseMesh.addFace(fv, matIdx, (fFlags & 1) != 0);
-            o.baseMesh.faces[nfi].smooth = (fFlags & 2) != 0;
+            auto& face = o.baseMesh.faces[nfi];
+            face.smooth = (fFlags & 2) != 0;
+            if (version >= 4 && (fFlags & 4)) {
+                face.corners.resize(nv);
+                for (auto& c : face.corners) if (!r.readVec2(c.uv) || !r.readVec3(c.normal) || !r.readVec4(c.tangent)) return false;
+            }
         }
 
         uint32_t seCount = 0;
@@ -1034,7 +1168,7 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
             if (a < vCount && b < vCount) o.baseMesh.selectedEdges.insert(EdgeKey(a, b));
         }
 
-        if (version == 2) {
+        if (version >= 2) {
             uint32_t shCount = 0;
             if (!r.readU32(shCount) || shCount > 5000000) return false;
             for (uint32_t ei = 0; ei < shCount; ++ei) {
@@ -1052,10 +1186,10 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
         }
 
         uint32_t modCount = 0;
-        if (!r.readU32(modCount) || modCount > 128) return false;
+        if (!r.readU32(modCount) || modCount > 1024) return false;
         for (uint32_t mi = 0; mi < modCount; ++mi) {
             Modifier mod;
-            if (version == 2) {
+            if (version >= 2) {
                 if (!readModifierV2(r, mod)) return false;
             } else {
                 LegacyModifierV1 lm{};
@@ -1076,26 +1210,90 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
         parsed.objects.push_back(std::move(o));
     }
 
+    // Check the entire parent forest before publishing a document.
+    std::unordered_map<uint32_t,uint32_t> parents;
+    for (const auto& obj : parsed.objects)
+        if (!obj.id || !parents.emplace(obj.id, obj.parentId).second) return false;
+    std::unordered_set<uint32_t> verified;
+    for (const auto& obj : parsed.objects) {
+        std::unordered_set<uint32_t> path;
+        for (uint32_t id = obj.id; id && !verified.count(id); id = parents.at(id))
+            if (!parents.count(id) || !path.insert(id).second) return false;
+        verified.insert(path.begin(), path.end());
+    }
     parsed.syncNextIds();
     outScene = std::move(parsed);
     return true;
 }
 
-bool saveProject(const Scene& scene, const std::string& path) {
-    auto bytes = serializeScene(scene);
-    return writeFileAtomic(path, bytes.data(), bytes.size());
+static bool reopenable(const std::vector<uint8_t>& bytes) {
+    Scene check;
+    return bytes.size() <= maxSceneBytes && deserializeScene(bytes.data(), bytes.size(), check);
 }
 
-bool loadProject(const std::string& path, Scene& outScene) {
+bool saveProject(const Scene& scene, const std::string& path) {
+    auto bytes = serializeScene(scene);
+    return reopenable(bytes) && writeFileAtomic(path, bytes.data(), bytes.size());
+}
+
+bool saveDocument(const std::vector<uint8_t>& scene, History history, const std::string& path) {
+    if (!reopenable(scene)) return false;
+    history.synchronize(scene);
+    auto undo = history.encode();
+    if (scene.size() + undo.size() + 16 > maxDocumentBytes) return false;
+    std::vector<uint8_t> doc;
+    doc.reserve(scene.size() + undo.size() + 16);
+    writeBytes(doc, "TMSH", 4);
+    writeU32(doc, 3u);
+    writeU32(doc, static_cast<uint32_t>(scene.size()));
+    writeBytes(doc, scene.data(), scene.size());
+    writeBytes(doc, undo.data(), undo.size());
+    writeU32(doc, crc32(doc.data(), doc.size()));
+    return writeFileAtomic(path, doc.data(), doc.size());
+}
+
+bool loadProject(const std::string& path, Scene& outScene, History* history, bool* historyDiscarded) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return false;
     auto size = in.tellg();
-    if (size <= 0 || size > 256 * 1024 * 1024) return false;
+    if (size < 12 || size > static_cast<std::streamoff>(maxDocumentBytes)) return false;
     std::vector<uint8_t> bytes(static_cast<size_t>(size));
     in.seekg(0, std::ios::beg);
-    in.read(reinterpret_cast<char*>(bytes.data()), size);
-    if (!in.good()) return false;
-    return deserializeScene(bytes.data(), bytes.size(), outScene);
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), size)) return false;
+    History restored;
+    bool paired = false;
+    bool hadHistory = false;
+    Reader r(bytes.data(), bytes.size());
+    char magic[4];
+    uint32_t version;
+    if (!r.readBytes(magic, 4) || std::memcmp(magic,"TMSH",4) || !r.readU32(version)) return false;
+    if (version == 3) {
+        uint32_t n = 0, sum = 0;
+        if (bytes.size() < 32 || !r.readU32(n) || n > maxSceneBytes || n > bytes.size()-32) return false;
+        std::memcpy(&sum, bytes.data()+bytes.size()-4, 4);
+        if (crc32(bytes.data(), bytes.size()-4) != sum) return false;
+        if (history) {
+            paired = restored.decode({bytes.begin()+12+n, bytes.end()-4});
+            hadHistory = true;
+        }
+        bytes.erase(bytes.begin(), bytes.begin()+12);
+        bytes.resize(n);
+    } else if (history) {
+        std::error_code ec;
+        hadHistory = std::filesystem::exists(path + ".hist", ec);
+        if (hadHistory) paired = restored.loadFromFile(path + ".hist");
+    }
+    if (!deserializeScene(bytes.data(), bytes.size(), outScene)) return false;
+    if (history) {
+        if (historyDiscarded) *historyDiscarded = false;
+        if (!paired || !restored.attachToSnapshot(bytes)) {
+            restored.clear();
+            restored.push(outScene, "Opened");
+            if (historyDiscarded) *historyDiscarded = hadHistory;
+        }
+        *history = std::move(restored);
+    }
+    return true;
 }
 
 // --- Wavefront OBJ + MTL ---
@@ -1124,7 +1322,7 @@ bool exportOBJ(const Scene& scene, const std::string& objPath) {
             << "illum 2\n\n";
     }
     std::string mtlStr = mtl.str();
-    writeFileAtomic(mtlPath, mtlStr.data(), mtlStr.size());
+
 
     std::ostringstream obj;
     obj.imbue(std::locale::classic());
@@ -1138,7 +1336,14 @@ bool exportOBJ(const Scene& scene, const std::string& objPath) {
     for (const auto& o : scene.objects) {
         if (!o.visible) continue;
         const Mesh& mesh = scene.ensureEvaluated(o.id);
+        if (mesh.evaluationFailed) return false;
         if (mesh.faces.empty()) continue;
+        auto split = mesh.buildSplitRenderMesh();
+        std::vector<std::unordered_map<uint32_t,uint32_t>> corners(mesh.faces.size());
+        for (size_t i=0; i<split.indices.size(); ++i) {
+            uint32_t vi = split.indices[i];
+            corners[split.triFaceIndex[i/3]][split.vertices[vi].sourceVertex] = vi;
+        }
 
         Mat4 world = scene.worldMatrix(o.id);
         Mat4 nMat = world.inverse().transpose();
@@ -1146,16 +1351,16 @@ bool exportOBJ(const Scene& scene, const std::string& objPath) {
         obj << "o " << o.name << "\n";
         for (const auto& v : mesh.vertices) {
             Vec3 wp = world.transformPoint(v.pos);
-            obj << "v " << std::fixed << std::setprecision(6)
+            obj << "v " << std::defaultfloat << std::setprecision(9)
                 << safeFloat(wp.x) << " " << safeFloat(wp.y) << " " << safeFloat(wp.z) << "\n";
         }
-        for (const auto& v : mesh.vertices) {
-            obj << "vt " << std::fixed << std::setprecision(5)
+        for (const auto& v : split.vertices) {
+            obj << "vt " << std::defaultfloat << std::setprecision(9)
                 << safeFloat(v.uv.x) << " " << safeFloat(v.uv.y) << "\n";
         }
-        for (const auto& v : mesh.vertices) {
+        for (const auto& v : split.vertices) {
             Vec3 wn = nMat.transformVector(v.normal).normalized();
-            obj << "vn " << std::fixed << std::setprecision(6)
+            obj << "vn " << std::defaultfloat << std::setprecision(9)
                 << safeFloat(wn.x) << " " << safeFloat(wn.y) << " " << safeFloat(wn.z) << "\n";
         }
 
@@ -1172,18 +1377,23 @@ bool exportOBJ(const Scene& scene, const std::string& objPath) {
                 obj << "usemtl mat_" << activeMat << "\n";
             }
             obj << "f";
-            for (uint32_t vi : f.verts) {
-                obj << " " << (vi + vOffset) << "/" << (vi + vtOffset) << "/" << (vi + nOffset);
+            const auto& attrs = corners[&f-mesh.faces.data()];
+            for (size_t k=0; k<f.verts.size(); ++k) {
+                auto vi = f.verts[world.determinant3x3()<0 ? f.verts.size()-1-k : k];
+                auto it = attrs.find(vi);
+                if (it==attrs.end()) return false;
+                obj << " " << (vi + vOffset) << "/" << (it->second + vtOffset) << "/" << (it->second + nOffset);
             }
             obj << "\n";
         }
         obj << "\n";
         uint32_t vCnt = static_cast<uint32_t>(mesh.vertices.size());
         vOffset += vCnt;
-        vtOffset += vCnt;
-        nOffset += vCnt;
+        vtOffset += split.vertices.size();
+        nOffset += split.vertices.size();
     }
 
+    if (vtOffset==1 || !writeFileAtomic(mtlPath, mtlStr.data(), mtlStr.size())) return false;
     std::string objStr = obj.str();
     return writeFileAtomic(objPath, objStr.data(), objStr.size());
 }
@@ -1201,7 +1411,7 @@ bool importOBJ(const std::string& objPath, Scene& outScene, bool append) {
     auto parseMTL = [&](const std::string& mtlFileName) {
         std::filesystem::path baseDir = std::filesystem::path(objPath).parent_path();
         std::ifstream min(baseDir / mtlFileName);
-        if (!min) return;
+        if (!min) return false;
         std::string line, curMtl;
         Vec4 col{0.78f, 0.80f, 0.85f, 1.0f};
         float met = 0.08f, rough = 0.45f;
@@ -1237,10 +1447,12 @@ bool importOBJ(const std::string& objPath, Scene& outScene, bool append) {
             }
         }
         commitMtl();
+        return true;
     };
 
     std::vector<Vec3> globalVerts;
     std::vector<Vec2> globalUVs;
+    std::vector<Vec3> globalNormals;
     std::string curName = "Imported OBJ";
     Mesh curMesh;
     std::unordered_map<uint32_t, uint32_t> localRemap;
@@ -1271,7 +1483,7 @@ bool importOBJ(const std::string& objPath, Scene& outScene, bool append) {
         if (tok == "mtllib") {
             std::string rest; std::getline(ss, rest);
             rest = trimStr(rest);
-            if (!rest.empty()) parseMTL(rest);
+            if (!rest.empty() && !parseMTL(rest)) return false;
         } else if (tok == "usemtl") {
             std::string rest; std::getline(ss, rest);
             rest = trimStr(rest);
@@ -1300,8 +1512,14 @@ bool importOBJ(const std::string& objPath, Scene& outScene, bool append) {
             if (parseFloatSafe(su, u) && parseFloatSafe(sv, v)) {
                 globalUVs.push_back({u, v});
             }
+        } else if (tok == "vn") {
+            Vec3 n;
+            if (!(ss >> n.x >> n.y >> n.z) || !n.isFinite()) return false;
+            globalNormals.push_back(n);
         } else if (tok == "f") {
             std::vector<uint32_t> fv;
+            std::vector<Corner> corners;
+            bool explicitAttributes = false;
             std::string item;
             while (ss >> item) {
                 size_t s1 = item.find('/');
@@ -1312,8 +1530,17 @@ bool importOBJ(const std::string& objPath, Scene& outScene, bool append) {
                 if (realIdx < 0 || realIdx >= static_cast<int>(globalVerts.size())) continue;
 
                 Vec2 uv{0, 0};
+                Vec3 normal{};
                 if (s1 != std::string::npos) {
                     size_t s2 = item.find('/', s1 + 1);
+                    explicitAttributes = true;
+                    if (s2!=std::string::npos && s2+1<item.size()) {
+                        int id;
+                        if (!parseIntSafe(item.substr(s2+1),id) || id==0) return false;
+                        int ni = id>0 ? id-1 : static_cast<int>(globalNormals.size())+id;
+                        if (ni>=0 && size_t(ni)<globalNormals.size())
+                            normal = globalNormals[ni];
+                    }
                     std::string tStr = (s2 == std::string::npos) ? item.substr(s1 + 1) : item.substr(s1 + 1, s2 - s1 - 1);
                     int tIdx = 0;
                     if (parseIntSafe(tStr, tIdx) && tIdx != 0) {
@@ -1322,6 +1549,7 @@ bool importOBJ(const std::string& objPath, Scene& outScene, bool append) {
                     }
                 }
 
+                corners.push_back({uv,normal});
                 uint32_t gIdx = static_cast<uint32_t>(realIdx);
                 auto it = localRemap.find(gIdx);
                 if (it == localRemap.end()) {
@@ -1335,6 +1563,7 @@ bool importOBJ(const std::string& objPath, Scene& outScene, bool append) {
             if (fv.size() >= 3) {
                 uint32_t nfi = curMesh.addFace(fv, curMatIdx, false);
                 curMesh.faces[nfi].smooth = curSmooth;
+                if (explicitAttributes) curMesh.faces[nfi].corners = std::move(corners);
             }
         }
     }
@@ -1348,6 +1577,7 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
     std::vector<uint8_t> bin;
     std::ostringstream json;
     json.imbue(std::locale::classic());
+    json << std::setprecision(std::numeric_limits<float>::max_digits10);
 
     struct AccessorDesc {
         int bufferView;
@@ -1373,8 +1603,23 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
         return static_cast<int>(views.size() - 1);
     };
 
-    json << "{\"asset\":{\"version\":\"2.0\",\"generator\":\"ThumbMesh Studio 2.0\"},";
+    json << "{\"asset\":{\"version\":\"2.0\",\"generator\":\"ThumbMesh Studio 2.1.0\"},";
 
+    std::vector<int> textures(scene.materials.size(), -1);
+    int imageCount = 0;
+    for (size_t i=0; i<scene.materials.size(); ++i) {
+        auto image = scene.materials[i].baseColorImage;
+        if (!image) continue;
+        textures[i] = imageCount++;
+        json << (imageCount==1 ? "\"images\":[" : ",");
+        int view = pushData(image->bytes.data(), image->bytes.size(),0);
+        json << "{\"bufferView\":" << view << ",\"mimeType\":\"" << jsonEscape(image->mime) << "\"}";
+    }
+    if (imageCount) {
+        json << "],\"textures\":[";
+        for (int i=0; i<imageCount; ++i) json << (i ? "," : "") << "{\"source\":" << i << "}";
+        json << "],";
+    }
     // Materials
     json << "\"materials\":[";
     size_t matCount = std::max<size_t>(1, scene.materials.size());
@@ -1386,7 +1631,9 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
              << "\"baseColorFactor\":[" << safeFloat(m.baseColor.x) << "," << safeFloat(m.baseColor.y) << ","
              << safeFloat(m.baseColor.z) << "," << safeFloat(m.baseColor.w) << "],"
              << "\"metallicFactor\":" << safeFloat(m.metallic) << ","
-             << "\"roughnessFactor\":" << safeFloat(m.roughness) << "}";
+             << "\"roughnessFactor\":" << safeFloat(m.roughness);
+        if (i<textures.size() && textures[i]>=0) json << ",\"baseColorTexture\":{\"index\":" << textures[i] << "}";
+        json << "}";
         if (m.emissive.lengthSq() > 1e-6f) {
             json << ",\"emissiveFactor\":[" << safeFloat(m.emissive.x) << ","
                  << safeFloat(m.emissive.y) << "," << safeFloat(m.emissive.z) << "]";
@@ -1412,6 +1659,7 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
     for (const auto& o : scene.objects) {
         if (!o.visible) continue;
         const Mesh& mesh = scene.ensureEvaluated(o.id);
+        if (mesh.evaluationFailed) return {};
         SplitRenderMesh split = mesh.buildSplitRenderMesh();
         if (split.indices.empty()) continue;
 
@@ -1429,6 +1677,7 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
         for (const auto& [matIdx, triList] : triByMat) {
             std::vector<Vec3> positions;
             std::vector<Vec3> normals;
+            std::vector<Vec4> tangents;
             std::vector<Vec2> uvs;
             std::vector<uint32_t> indices;
             std::unordered_map<uint32_t, uint32_t> localVertMap;
@@ -1444,6 +1693,7 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
                         const auto& sv = split.vertices[gvi];
                         positions.push_back(sv.pos);
                         normals.push_back(sv.normal);
+                        if (std::abs(sv.tangent.w)==1.f) tangents.push_back(sv.tangent);
                         uvs.push_back(sv.uv);
                         box.expand(sv.pos);
                         localVertMap.emplace(gvi, lvi);
@@ -1462,6 +1712,12 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
             int nrmAcc = static_cast<int>(accessors.size());
             accessors.push_back({nrmBV, 5126, normals.size(), "VEC3", false, {}, {}});
 
+            int tanAcc = -1;
+            if (tangents.size()==positions.size()) {
+                auto bv = pushData(tangents.data(),tangents.size()*sizeof(Vec4),34962);
+                tanAcc = static_cast<int>(accessors.size());
+                accessors.push_back({bv,5126,tangents.size(),"VEC4",false,{},{}});
+            }
             int uvBV = pushData(uvs.data(), uvs.size() * sizeof(Vec2), 34962);
             int uvAcc = static_cast<int>(accessors.size());
             accessors.push_back({uvBV, 5126, uvs.size(), "VEC2", false, {}, {}});
@@ -1473,8 +1729,9 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
             if (!firstPrim) mj << ",";
             firstPrim = false;
             uint32_t clampedMat = std::min<uint32_t>(matIdx, static_cast<uint32_t>(matCount - 1));
-            mj << "{\"attributes\":{\"POSITION\":" << posAcc << ",\"NORMAL\":" << nrmAcc
-               << ",\"TEXCOORD_0\":" << uvAcc << "},\"indices\":" << idxAcc
+            mj << "{\"attributes\":{\"POSITION\":" << posAcc << ",\"NORMAL\":" << nrmAcc;
+            if (tanAcc>=0) mj << ",\"TANGENT\":" << tanAcc;
+            mj << ",\"TEXCOORD_0\":" << uvAcc << "},\"indices\":" << idxAcc
                << ",\"material\":" << clampedMat << "}";
         }
         mj << "]}";
@@ -1486,7 +1743,16 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
         nodes.push_back({o.id, o.name, meshIdx, o.position, Quat::fromEulerDegrees(o.rotationDeg), o.scale, {}});
     }
 
-    // Wire true parent-child hierarchy! If an object's parent is invisible/missing, bake its world TRS as a root node.
+    if (nodes.empty()) return {};
+    // Keep transform-only ancestors to preserve nonuniform scale followed by rotation.
+    for (size_t i=0; i<nodes.size(); ++i) {
+        const auto* child = scene.findObject(nodes[i].objId);
+        if (!child || !child->parentId || objIdToNodeIdx.count(child->parentId)) continue;
+        auto parent = scene.findObject(child->parentId);
+        if (!parent) return {};
+        objIdToNodeIdx[parent->id] = static_cast<int>(nodes.size());
+        nodes.push_back({parent->id,parent->name,-1,parent->position,Quat::fromEulerDegrees(parent->rotationDeg),parent->scale,{}});
+    }
     std::vector<int> rootNodes;
     for (size_t ni = 0; ni < nodes.size(); ++ni) {
         const SceneObject* o = scene.findObject(nodes[ni].objId);
@@ -1508,8 +1774,9 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
     for (size_t i = 0; i < nodes.size(); ++i) {
         if (i > 0) json << ",";
         const auto& n = nodes[i];
-        json << "{\"name\":\"" << jsonEscape(n.name) << "\",\"mesh\":" << n.meshIdx
-             << ",\"translation\":[" << safeFloat(n.t.x) << "," << safeFloat(n.t.y) << "," << safeFloat(n.t.z) << "]"
+        json << "{\"name\":\"" << jsonEscape(n.name) << "\"";
+        if (n.meshIdx>=0) json << ",\"mesh\":" << n.meshIdx;
+        json << ",\"translation\":[" << safeFloat(n.t.x) << "," << safeFloat(n.t.y) << "," << safeFloat(n.t.z) << "]"
              << ",\"rotation\":[" << safeFloat(n.r.x) << "," << safeFloat(n.r.y) << "," << safeFloat(n.r.z) << "," << safeFloat(n.r.w) << "]"
              << ",\"scale\":[" << safeFloat(n.s.x) << "," << safeFloat(n.s.y) << "," << safeFloat(n.s.z) << "]";
         if (!n.children.empty()) {
@@ -1530,8 +1797,9 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
     for (size_t i = 0; i < views.size(); ++i) {
         if (i > 0) json << ",";
         json << "{\"buffer\":0,\"byteOffset\":" << views[i].offset
-             << ",\"byteLength\":" << views[i].length
-             << ",\"target\":" << views[i].target << "}";
+             << ",\"byteLength\":" << views[i].length;
+        if (views[i].target) json << ",\"target\":" << views[i].target;
+        json << "}";
     }
     json << "],\"accessors\":[";
     for (size_t i = 0; i < accessors.size(); ++i) {
@@ -1574,7 +1842,7 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
 
 bool exportGLB(const Scene& scene, const std::string& glbPath) {
     auto bytes = buildGLB(scene);
-    return writeFileAtomic(glbPath, bytes.data(), bytes.size());
+    return !bytes.empty() && writeFileAtomic(glbPath, bytes.data(), bytes.size());
 }
 
 bool importGLB(const std::string& glbPath, Scene& outScene, bool append) {
@@ -1682,8 +1950,9 @@ bool exportSTL(const Scene& scene, const std::string& stlPath, bool binary) {
     for (const auto& o : scene.objects) {
         if (!o.visible) continue;
         const Mesh& mesh = scene.ensureEvaluated(o.id);
+        if (mesh.evaluationFailed) return false;
         auto tris = mesh.triangulate();
-        Mat4 w = scene.worldMatrix(o.id);
+        Mat4 w = Mat4::scale({1000,1000,1000}) * scene.worldMatrix(o.id);
         bool flip = (w.determinant3x3() < 0.0f);
         for (const auto& t : tris) {
             Vec3 p0 = w.transformPoint(mesh.vertices[t.v0].pos);
@@ -1695,11 +1964,12 @@ bool exportSTL(const Scene& scene, const std::string& stlPath, bool binary) {
         }
     }
 
+    if (allTris.empty()) return false;
     if (binary) {
         std::vector<uint8_t> buf;
         buf.reserve(84 + allTris.size() * 50);
         char header[80]{};
-        std::string hdrTxt = "ThumbMesh Studio Binary STL";
+        std::string hdrTxt = "ThumbMesh Studio Binary STL (mm)";
         std::memcpy(header, hdrTxt.data(), std::min<size_t>(hdrTxt.size(), 80));
         writeBytes(buf, header, 80);
         writeU32(buf, static_cast<uint32_t>(allTris.size()));
@@ -1791,7 +2061,8 @@ bool importSTL(const std::string& stlPath, Scene& outScene, bool append) {
     }
 
     if (built.faces.empty()) return false;
-    ops::weldAllByDistance(built, 1e-4f);
+    for (auto& vertex : built.vertices) vertex.pos = vertex.pos * 0.001f;
+    ops::weldAllByDistance(built, 1e-7f);
     ops::quadrangulateSelection(built, 1.5f);
     built.projectUVs(UVProjection::Box, 1.0f);
     built.recomputeNormals();
@@ -1809,7 +2080,7 @@ bool importSTL(const std::string& stlPath, Scene& outScene, bool append) {
     return true;
 }
 
-bool importModel(const std::string& path, Scene& outScene, bool append) {
+static bool importCandidate(const std::string& path, Scene& outScene, bool append) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return false;
     auto fSize = in.tellg();
@@ -1854,6 +2125,15 @@ bool importModel(const std::string& path, Scene& outScene, bool append) {
 
     // 5. OBJ fallback
     return importOBJ(path, outScene, append);
+}
+
+bool importModel(const std::string& path, Scene& outScene, bool append) {
+    Scene candidate;
+    candidate.evaluationBudgetBytes = outScene.evaluationBudgetBytes;
+    if (append) candidate = outScene;
+    if (!importCandidate(path, candidate, append)) return false;
+    outScene = std::move(candidate);
+    return true;
 }
 
 } // namespace tmesh::io
