@@ -190,7 +190,9 @@ data class ModifierDto(
     val floatC: Float = 0f,
     val flagA: Boolean = false,
     val flagB: Boolean = false,
-    val flagC: Boolean = false
+    val flagC: Boolean = false,
+    val evaluationFailed: Boolean = false,
+    val circularDependency: Boolean = false
 )
 
 data class MaterialDto(
@@ -231,6 +233,7 @@ data class SceneSummary(
     val historyDiscarded: Boolean = false,
     val evaluationFailed: Boolean = false,
     val stoppedAtBudgetMiB: Int = 0,
+    val circularObjectId: Int = 0,
     val name: String = "Untitled Project",
     val activeObjectId: Int = 0,
     val selectMode: SelectMode = SelectMode.Face,
@@ -271,6 +274,7 @@ data class SceneSummary(
             var revision = 0L
             var historyDiscarded = false
             var evaluationFailed = false
+            var circularObjectId = 0
             var stoppedAtBudgetMiB = 0
             val versioned = raw.startsWith("SCHEMA|")
             require(!versioned || raw.startsWith("SCHEMA|1\n")) { "Unsupported scene summary" }
@@ -304,6 +308,7 @@ data class SceneSummary(
                             revision = p.getOrNull(14)?.toLongOrNull() ?: 0
                             historyDiscarded = p.getOrNull(15) == "1"
                             evaluationFailed = p.getOrNull(16) == "1"
+                            circularObjectId = p.getOrNull(21)?.toIntOrNull() ?: 0
                             stoppedAtBudgetMiB = p.getOrNull(20)?.toIntOrNull() ?: 0
                             selCount = p[13].toIntOrNull() ?: 0
                         }
@@ -362,7 +367,9 @@ data class SceneSummary(
                                 floatC = if (hasFloatC) p[8].toFloatOrNull() ?: 0f else 0f,
                                 flagA = p[if (hasFloatC) 9 else 8] == "1",
                                 flagB = p[if (hasFloatC) 10 else 9] == "1",
-                                flagC = p[if (hasFloatC) 11 else 10] == "1"
+                                flagC = p[if (hasFloatC) 11 else 10] == "1",
+                                evaluationFailed = !p.getOrNull(12).isNullOrEmpty(),
+                                circularDependency = p.getOrNull(12) == "cycle"
                             )
                         )
                     }
@@ -386,6 +393,7 @@ data class SceneSummary(
                 historyDiscarded = historyDiscarded,
                 evaluationFailed = evaluationFailed,
                 stoppedAtBudgetMiB = stoppedAtBudgetMiB,
+                circularObjectId = circularObjectId,
                 name = name,
                 activeObjectId = activeId,
                 selectMode = selMode,

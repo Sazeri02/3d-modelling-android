@@ -1,5 +1,6 @@
 #include "thumbmesh/io.hpp"
 #include "thumbmesh/history.hpp"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -125,6 +126,50 @@ static void transformAndCancel() {
     auto child = s.addPrimitive(PrimitiveType::Cube, "Child");
     REQUIRE(!s.setParent(child, 1, true));
     REQUIRE(!s.findObject(child)->parentId);
+}
+
+static void circularCutters() {
+    Scene s;
+    for (int i=2; i<=5; ++i)
+        REQUIRE(s.addPrimitive(PrimitiveType::Cube, "Cutter", {.15f*i, .5f, 0}) == unsigned(i));
+    auto link = [&](uint32_t owner, uint32_t target) {
+        auto id = s.addModifier(owner, ModifierType::Boolean);
+        s.findModifier(owner,id)->booleanTargetObjectId = target;
+        return id;
+    };
+    // A diamond with a shared cutter at object 3 is legal.
+    link(1,2);
+    link(2,3);
+    link(1,4);
+    link(4,3);
+    REQUIRE(s.validBooleanTarget(5,1));
+    REQUIRE(!s.validBooleanTarget(3,1));
+    auto back = link(3,1); // legacy file with a cycle
+    REQUIRE(!s.validBooleanTarget(5,1));
+    REQUIRE(io::saveProject(s, "circular.tmesh"));
+    uint32_t order[] = {1,2,3,4};
+    do {
+        Scene t;
+        REQUIRE(io::loadProject("circular.tmesh",t));
+        for (auto id : order) {
+            auto* obj = t.findObject(id);
+            const auto& mesh = t.ensureEvaluated(id);
+            REQUIRE(mesh.evaluationFailed && obj->circularDependency);
+            REQUIRE(obj->failedModifierId == obj->modifiers.front().id);
+            REQUIRE(mesh.faces.size()==6 && mesh.vertices.size()==8);
+            REQUIRE(!t.applyModifier(id, obj->failedModifierId));
+        }
+        REQUIRE(!io::exportSTL(t, "circular.stl"));
+        t.findModifier(3,back)->enabled = false;
+        t.markObjectAndDependentsDirty(3);
+        REQUIRE(t.validBooleanTarget(5,1));
+        REQUIRE(!t.validBooleanTarget(3,1));
+        for (auto id : order) {
+            REQUIRE(!t.ensureEvaluated(id).evaluationFailed);
+            REQUIRE(!t.findObject(id)->circularDependency && !t.findObject(id)->failedModifierId);
+        }
+        REQUIRE(io::exportSTL(t, "resolved.stl"));
+    } while (std::next_permutation(order,order+4));
 }
 
 static void dependencies() {
@@ -423,5 +468,6 @@ int main() {
     durableProjects();
     transformAndCancel();
     dependencies();
+    circularCutters();
     exchange();
 }

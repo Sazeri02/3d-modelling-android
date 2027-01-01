@@ -26,6 +26,8 @@ internal fun BakeDialog(plan: BakePlan, dismiss: () -> Unit, apply: () -> Unit) 
                     val line = when (step.blocked) {
                         BakeBlock.Disabled -> stringResource(R.string.bake_disabled, name)
                         BakeBlock.MissingOperand -> stringResource(R.string.bake_missing, name)
+                        BakeBlock.Cycle -> stringResource(R.string.bake_cycle, name)
+                        BakeBlock.Failed -> stringResource(R.string.bake_failed, name)
                         null -> name
                     }
                     Text(stringResource(R.string.bake_step, i + 1, line),

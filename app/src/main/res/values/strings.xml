@@ -213,4 +213,8 @@
     <string name="bake_disabled">%1$s · Disabled</string>
     <string name="bake_missing">%1$s · Select another object as the operand</string>
     <string name="bake_step">%1$d. %2$s</string>
+    <string name="circular_object">%1$s has a circular Boolean dependency. Change the cutter or disable the modifier.</string>
+    <string name="cycle_hint">Choose a different cutter or disable a Boolean to break the cycle.</string>
+    <string name="bake_cycle">%1$s · Circular dependency</string>
+    <string name="bake_failed">%1$s · Evaluation stopped</string>
 </resources>

@@ -86,6 +86,8 @@ struct SceneObject {
     mutable uint64_t countedTopology = 0;
     mutable size_t lastAllowance = 0;
     mutable bool budgetLimited = false;
+    mutable uint32_t failedModifierId = 0;
+    mutable bool circularDependency = false;
 
     Mat4 localMatrix() const;
     void markDirty();

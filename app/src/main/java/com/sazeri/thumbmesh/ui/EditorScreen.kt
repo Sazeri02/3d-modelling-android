@@ -196,10 +196,13 @@ fun EditorScreen(
         runGL(onUiDone = { toast(if (ok) success else failure) }) { ok = action() }
     }
 
-    val stoppedReason = if (summary.stoppedAtBudgetMiB > 0)
+    val circularObject = summary.objects.firstOrNull { it.id == summary.circularObjectId }
+    val stoppedReason = if (circularObject != null)
+        androidx.compose.ui.res.stringResource(R.string.circular_object, circularObject.name)
+    else if (summary.stoppedAtBudgetMiB > 0)
         androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.scene_limit, summary.stoppedAtBudgetMiB)
     else androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.modifier_failed)
-    LaunchedEffect(summary.evaluationFailed, summary.stoppedAtBudgetMiB, summary.revision) {
+    LaunchedEffect(summary.evaluationFailed, stoppedReason, summary.revision) {
         if (summary.evaluationFailed) toast(stoppedReason)
     }
 
@@ -735,7 +738,11 @@ fun EditorScreen(
                             NativeEngine.nativeUpdateModifierParams(editingModifier.id, iA, iB, fA, fB, fC, bA, bB, bC)
                         }
                     },
-                    onToggle = { en -> editOrReport(context.getString(R.string.modifier_locked)) { NativeEngine.nativeToggleModifier(editingModifier.id, en) } },
+                    onToggle = { en ->
+                        val error = if (en && editingModifier.type == ModifierType.Boolean)
+                            R.string.modifier_edit_error else R.string.modifier_locked
+                        editOrReport(context.getString(error)) { NativeEngine.nativeToggleModifier(editingModifier.id, en) }
+                    },
                     onReorder = { delta -> editOrReport(context.getString(R.string.modifier_reorder_error)) { NativeEngine.nativeReorderModifier(editingModifier.id, delta) } },
                     onApply = { confirming = true },
                     onDelete = {

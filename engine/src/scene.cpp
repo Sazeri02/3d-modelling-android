@@ -606,6 +606,8 @@ const Mesh& Scene::ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uin
     }
     evalStack.insert(objectId);
     obj->budgetLimited = false;
+    obj->failedModifierId = 0;
+    obj->circularDependency = false;
     obj->lastAllowance = allowance;
     obj->pickIndex.reset();
     obj->evaluatedMesh = {};
@@ -615,12 +617,14 @@ const Mesh& Scene::ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uin
 
     for (const auto& mod : obj->modifiers) {
         if (!mod.enabled) continue;
+        obj->failedModifierId = mod.id;
         if (!fitsBudget(current, mod, allowance)) {
             obj->budgetLimited = true;
             current.evaluationFailed = true;
             break;
         }
         if (mod.type == ModifierType::Boolean && !validBooleanTarget(objectId, mod.booleanTargetObjectId)) {
+            obj->circularDependency = findObject(mod.booleanTargetObjectId) != nullptr;
             current.evaluationFailed = true;
             break;
         }
@@ -657,6 +661,7 @@ const Mesh& Scene::ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uin
         }
         current = std::move(next);
         if (current.evaluationFailed) break;
+        obj->failedModifierId = 0;
     }
     current.recomputeNormals();
     obj->evaluatedMesh = std::move(current);
@@ -667,18 +672,32 @@ const Mesh& Scene::ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uin
 }
 
 bool Scene::validBooleanTarget(uint32_t owner, uint32_t target) const {
-    if (!target || !findObject(target)) return false;
-    std::vector<uint32_t> stack{target};
-    std::unordered_set<uint32_t> visited;
+    const auto* start = findObject(target);
+    if (!start || target == owner) return false;
+    // A shared cutter can be visited through several completed paths. Only
+    // a link to an open path or to the candidate owner closes a cycle.
+    struct Frame { const SceneObject* object; size_t next; };
+    std::vector<Frame> stack{{start, 0}};
+    std::unordered_set<uint32_t> open{target}, done;
     while (!stack.empty()) {
-        const auto id = stack.back();
-        stack.pop_back();
-        if (id == owner) return false;
-        if (!visited.insert(id).second) continue;
-        if (const auto* obj = findObject(id))
-            for (const auto& m : obj->modifiers)
-                if (m.type == ModifierType::Boolean && m.booleanTargetObjectId)
-                    stack.push_back(m.booleanTargetObjectId);
+        auto& frame = stack.back();
+        const auto& mods = frame.object->modifiers;
+        if (frame.next == mods.size()) {
+            const auto id = frame.object->id;
+            open.erase(id);
+            done.insert(id);
+            stack.pop_back();
+            continue;
+        }
+        const auto& m = mods[frame.next++];
+        if (m.type != ModifierType::Boolean || !m.enabled || !m.booleanTargetObjectId) continue;
+        const auto id = m.booleanTargetObjectId;
+        if (id == owner || open.count(id)) return false;
+        if (done.count(id)) continue;
+        if (const auto* child = findObject(id)) {
+            open.insert(id);
+            stack.push_back({child, 0});
+        }
     }
     return true;
 }

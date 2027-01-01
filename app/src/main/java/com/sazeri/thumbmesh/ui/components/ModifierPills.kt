@@ -284,6 +284,9 @@ fun ModifierInspectorCard(
                             }
                         }
                     }
+                    if (mod.circularDependency) {
+                        Text(stringResource(R.string.cycle_hint), color = StudioColors.AccentRed, fontSize = 12.sp)
+                    }
                     val targets = sceneObjects.filter { it.id != activeObjectId }
                     if (targets.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {

@@ -201,6 +201,49 @@ class DocumentTest {
         }
     }
 
+    @Test fun legacyCircularCuttersCanBeDiagnosedAndRepaired() {
+        // Two unit cubes, each using the other as a subtraction cutter. The
+        // editor rejects creating this link, so load a saved engine fixture.
+        val file = File(root, "circular.tmesh")
+        val fixture = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("circular.tmesh.b64").use { it.readBytes() }
+        file.writeBytes(android.util.Base64.decode(fixture, android.util.Base64.DEFAULT))
+        assertTrue(N.nativeLoadProject(file.path))
+        val stl = File(root, "checked.stl")
+        for (id in listOf(1, 2)) {
+            N.nativeSelectObject(id)
+            val summary = N.getSummary()
+            assertEquals(id, summary.circularObjectId)
+            val mod = summary.activeModifiers.single()
+            assertEquals(BakeBlock.Cycle, summary.bakePlan(mod.id)?.steps?.single()?.blocked)
+            assertFalse(requireNotNull(summary.bakePlan(mod.id)).allowed)
+            assertFalse(N.nativeApplyModifier(mod.id))
+            assertFalse(N.nativeExportSTL(stl.path))
+            assertEquals(summary.revision, N.nativeDocumentRevision())
+        }
+        val back = N.getSummary().activeModifiers.single().id
+        assertTrue(N.nativeToggleModifier(back, false))
+        assertFalse(N.getSummary().evaluationFailed)
+        assertTrue(N.nativeExportSTL(stl.path))
+        val revision = N.nativeDocumentRevision()
+        assertFalse(N.nativeToggleModifier(back, true))
+        assertFalse(N.nativeUpdateModifierParams(back, 1, 1, 0f, 0f, 0f, false, false, false))
+        assertEquals(revision, N.nativeDocumentRevision())
+        assertTrue(N.nativeUndo())
+        assertTrue(N.getSummary().evaluationFailed)
+        assertTrue(N.nativeRedo())
+        assertTrue(N.nativeSaveProject(file.path))
+        assertTrue(N.nativeLoadProject(file.path))
+        N.nativeSelectObject(1)
+        val repaired = N.getSummary()
+        assertEquals(0, repaired.circularObjectId)
+        assertFalse(repaired.evaluationFailed)
+        val plan = requireNotNull(repaired.bakePlan(repaired.activeModifiers.single().id))
+        assertTrue(plan.allowed)
+        assertTrue(N.nativeApplyModifier(plan.lastId))
+        assertTrue(N.nativeExportSTL(stl.path))
+    }
+
     @Test fun applyPlanMatchesBakedPrefixAndProtectsDisabledSettings() {
         val file = requireNotNull(repo.createProject("Apply range", 0))
         val first = N.nativeAddModifier(ModifierType.Array.code)

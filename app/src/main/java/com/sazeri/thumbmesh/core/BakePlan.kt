@@ -1,6 +1,6 @@
 package com.sazeri.thumbmesh.core
 
-internal enum class BakeBlock { Disabled, MissingOperand }
+internal enum class BakeBlock { Disabled, MissingOperand, Cycle, Failed }
 internal data class BakeStep(val modifier: ModifierDto, val blocked: BakeBlock?)
 internal data class BakePlan(val objectId: Int, val revision: Long, val steps: List<BakeStep>) {
     val allowed get() = steps.isNotEmpty() && steps.none { it.blocked != null }
@@ -13,8 +13,10 @@ internal fun SceneSummary.bakePlan(id: Int): BakePlan? {
     val steps = activeModifiers.take(end + 1).map { mod ->
         val reason = when {
             !mod.enabled -> BakeBlock.Disabled
+            mod.circularDependency -> BakeBlock.Cycle
             mod.type == ModifierType.Boolean &&
                 (mod.intB == activeObjectId || objects.none { it.id == mod.intB }) -> BakeBlock.MissingOperand
+            mod.evaluationFailed -> BakeBlock.Failed
             else -> null
         }
         BakeStep(mod, reason)

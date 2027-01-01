@@ -4,8 +4,8 @@ The audit baseline is [9bd2027](https://github.com/Sazeri02/3d-modelling-android
 
 | Result | All findings | Original P0 | Meaning |
 | --- | ---: | ---: | --- |
-| Verified | 83 | 12 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
-| Guarded | 4 | 0 | An unsupported action is refused, or the product explicitly limits what it claims. |
+| Verified | 84 | 12 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
+| Guarded | 3 | 0 | An unsupported action is refused, or the product explicitly limits what it claims. |
 | Partial | 4 | 0 | Changes reduce the problem. Additional implementation, specific device coverage or operational sign-off remains. |
 
 This is an engineering assessment. Production approval still depends on the [release checklist](RELEASE.md). A successful fixture does not establish correctness for all models. In particular, the editor makes no guarantee of printable solids or universal asset interchange.
@@ -59,7 +59,7 @@ This is an engineering assessment. Production approval still depends on the [rel
 | ID | Priority | Original finding | Result | Change, evidence and limits |
 | --- | --- | --- | --- | --- |
 | S01 | P0 | A Boolean chain can export stale geometry and change upon reopen | Verified | Transitive invalidation follows parent and Boolean dependencies. A minus (B minus C) changed from 0.75 to 0.25 and stayed at 0.25 after reload. |
-| S02 | P1 | Mutual Boolean dependencies change output with evaluation order | Guarded | Dependency walks reject mutual operands. Evaluation marks unresolved geometry and blocks export. Both orders of the mutual subtraction probe preserve the input. Reopening a cyclic fixture also blocked Apply and STL export. |
+| S02 | P1 | Mutual Boolean dependencies change output with evaluation order | Verified | Selecting a cutter or enabling a link rejects cycles. Opening a circular stack identifies the affected object and step, blocks Apply and STL export, and permits repair by disabling a link. All 24 evaluation orders of the four-object fixture passed. A separate check against transitive closure matched all 65,536 candidate links. The JNI probe exercised refusal, Undo, Redo, reopening and baking the repaired model. |
 | S03 | P1 | Freeze, origin changes and parent deletion move other parts | Verified | Plan compensating child transforms before mutating parents. Freeze, origin and deletion preserve child coordinates. Merging refuses a locked child without changing either source. Native document suite. |
 | S04 | P1 | Keep-world parenting can distort a mesh | Guarded | Keep-world parenting checks whether the matrix can be represented as local TRS. The shear fixture is refused without changing the unit cube. Across 96 parenting attempts, 79 succeeded and 17 declined. The maximum change at any cube corner was under 0.0004 mm. |
 | S05 | P1 | World-axis scale follows local axes and the object pivot is ignored | Verified | Transform in the requested basis around the chosen pivot. World X doubled the X dimension and a 90° world-origin rotation took (2,0,0) to (0,0,−2). Unsupported shear is refused. |

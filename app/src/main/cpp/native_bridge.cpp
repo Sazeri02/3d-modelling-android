@@ -1390,6 +1390,8 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeToggleModifier(JNIEnv*, jobjec
         if (o->locked) return JNI_FALSE;
         if (auto* m = g_scene.findModifier(o->id, static_cast<uint32_t>(modId))) {
             if (m->enabled == bool(enabled)) return JNI_FALSE;
+            if (enabled && m->type == ModifierType::Boolean && m->booleanTargetObjectId &&
+                !g_scene.validBooleanTarget(o->id, m->booleanTargetObjectId)) return JNI_FALSE;
             m->enabled = enabled;
             checkpoint("Toggle Modifier");
             g_scene.markObjectAndDependentsDirty(o->id);
@@ -1573,10 +1575,13 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
     }
 
     bool failed = false, limited = false;
+    uint32_t circularObject = 0;
     for (const auto& obj : g_scene.objects) {
         if (!obj.visible) continue;
         if (g_scene.ensureEvaluated(obj.id).evaluationFailed) failed = true;
         if (obj.budgetLimited) limited = true;
+        if (obj.circularDependency && (!circularObject || obj.id == g_scene.activeObjectId))
+            circularObject = obj.id;
     }
     ss << "SCHEMA|1\n";
     ss << "HEADER|" << escapeField(g_scene.name) << "|" << g_scene.activeObjectId << "|"
@@ -1587,7 +1592,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
        << static_cast<int>(g_scene.pivotMode) << "|" << static_cast<int>(g_scene.transformOrientation) << "|"
        << selCount << "|" << g_revision << "|" << g_historyDiscarded << "|" << failed
        << "|" << g_scene.cursor3D.x << "|" << g_scene.cursor3D.y << "|" << g_scene.cursor3D.z
-       << "|" << (limited ? g_scene.evaluationBudgetBytes / (1024 * 1024) : 0) << "\n";
+       << "|" << (limited ? g_scene.evaluationBudgetBytes / (1024 * 1024) : 0) << "|" << circularObject << "\n";
 
     if (const auto* active = g_scene.activeObject()) {
         const Mesh& evaluated = g_scene.ensureEvaluated(active->id);
@@ -1663,7 +1668,9 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
             }
             ss << "MOD|" << m.id << "|" << static_cast<int>(m.type) << "|" << (m.enabled ? 1 : 0)
                << "|" << intA << "|" << intB << "|" << fA << "|" << fB << "|" << fC
-               << "|" << bA << "|" << bB << "|" << bC << "\n";
+               << "|" << bA << "|" << bB << "|" << bC
+               << "|" << (m.id != active->failedModifierId ? "" :
+                           active->circularDependency ? "cycle" : "failed") << "\n";
         }
     }
 
