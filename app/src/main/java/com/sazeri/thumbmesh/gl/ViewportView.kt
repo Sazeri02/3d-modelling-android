@@ -89,7 +89,7 @@ class ViewportView(
                 val basis = NativeEngine.getCameraBasis()
                 post {
                     onCameraChanged(basis)
-                    onStateChanged()
+                    publishSceneChange()
                 }
             }
 
@@ -123,7 +123,7 @@ class ViewportView(
             requestRender()
             post {
                 onCameraChanged(basis)
-                if (refreshSummary) onStateChanged()
+                if (refreshSummary) publishSceneChange()
             }
         }
     }
@@ -141,21 +141,31 @@ class ViewportView(
         onLoupeChanged(show, centerX, centerY)
     }
 
-    private fun step(delta: Int) {
-        if (modalOpActive) return
-        runOnGLAndRender {
-            val index = NativeEngine.nativeStepSelection(delta)
-            if (index >= 0) post {
-                if (modalOpActive) return@post
+    // Only a successful single-element step identifies the current element. Clear,
+    // box selection, undo and mesh edits can replace it without changing modes.
+    private fun publishSceneChange(index: Int = -1) {
+        if (!modalOpActive) {
+            val viewport = context.getString(R.string.viewport)
+            val label = if (index < 0) viewport else {
                 val kind = context.getString(when (selectMode) {
                     SelectMode.Object -> R.string.element_object
                     SelectMode.Vertex -> R.string.element_vertex
                     SelectMode.Edge -> R.string.element_edge
                     SelectMode.Face -> R.string.element_face
                 })
-                val selection = context.getString(R.string.element_index, kind, index + 1)
-                contentDescription = selection + ". " + context.getString(R.string.viewport)
+                context.getString(R.string.element_index, kind, index + 1) + ". " + viewport
             }
+            if (contentDescription != label) contentDescription = label
+        }
+        onStateChanged()
+    }
+
+    private fun step(delta: Int) {
+        if (modalOpActive) return
+        val mode = selectMode
+        runOnGLAndRender(refreshSummary = false) {
+            val index = NativeEngine.nativeStepSelection(delta)
+            post { publishSceneChange(if (mode == selectMode) index else -1) }
         }
     }
 
@@ -405,7 +415,7 @@ class ViewportView(
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             onToast(context.getString(R.string.selected_count, cnt))
                         }
-                        onStateChanged()
+                        publishSceneChange()
                     }
                 }
             }
@@ -419,7 +429,7 @@ class ViewportView(
                     NativeEngine.nativeCancelSession()
                     NativeEngine.nativeSetAxisGuide(axisLock.code)
                     requestRender()
-                    post { onStateChanged() }
+                    post { publishSceneChange() }
                 }
             }
             GestureController.Output.CommitTransform -> {
@@ -432,7 +442,7 @@ class ViewportView(
                     NativeEngine.nativeCommitSession()
                     NativeEngine.nativeSetAxisGuide(restoreAxis)
                     requestRender()
-                    post { onStateChanged() }
+                    post { publishSceneChange() }
                 }
             }
 
@@ -445,7 +455,7 @@ class ViewportView(
                     requestRender()
                     post {
                         if (hit) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        onStateChanged()
+                        publishSceneChange()
                     }
                 }
             }
@@ -459,7 +469,7 @@ class ViewportView(
                             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                             onToast(context.getString(R.string.loop_selected))
                         }
-                        onStateChanged()
+                        publishSceneChange()
                     }
                 }
             }
@@ -486,7 +496,7 @@ class ViewportView(
                             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             onToast(context.getString(R.string.undo))
                         }
-                        onStateChanged()
+                        publishSceneChange()
                     }
                 }
             }
@@ -500,7 +510,7 @@ class ViewportView(
                             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             onToast(context.getString(R.string.redo))
                         }
-                        onStateChanged()
+                        publishSceneChange()
                     }
                 }
             }

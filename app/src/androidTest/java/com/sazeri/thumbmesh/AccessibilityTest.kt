@@ -121,6 +121,25 @@ class AccessibilityTest {
             val previous = step(R.id.previous_element_action)
             assertNotEquals(next, previous)
             checkMouseWheel(activity, view)
+            activity.onActivity { assertEquals(previous, view.contentDescription.toString()) }
+
+            // Non-step selections use the same mode and can leave an obsolete
+            // element number in the live region even after Clear.
+            fun checkSelectionChange(change: () -> Unit) {
+                val completed = CountDownLatch(1)
+                activity.onActivity {
+                    view.runOnGLAndRender { change() }
+                    view.queueEvent { view.post { completed.countDown() } }
+                }
+                assertTrue(completed.await(45, TimeUnit.SECONDS))
+                activity.onActivity {
+                    assertEquals(it.getString(R.string.viewport), view.contentDescription.toString())
+                }
+            }
+            checkSelectionChange { NativeEngine.nativeClearSelection() }
+            step(R.id.next_element_action)
+            checkSelectionChange { NativeEngine.nativeSelectAll() }
+            step(R.id.previous_element_action)
             activity.onActivity {
                 view.modalOpActive = true
                 try {
