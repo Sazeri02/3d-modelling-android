@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.KeyEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.ViewGroup
@@ -11,6 +12,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.sazeri.thumbmesh.core.NativeEngine
+import com.sazeri.thumbmesh.core.ToolMode
 import com.sazeri.thumbmesh.gl.ViewportView
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -90,6 +92,64 @@ class AccessibilityTest {
         }
     }
 
+    private fun checkBoxCancellation(activity: ActivityScenario<MainActivity>, view: ViewportView) {
+        fun selectedAfter(action: () -> Unit): Int {
+            val done = CountDownLatch(1)
+            var selected = -1
+            activity.onActivity {
+                action()
+                view.queueEvent {
+                    selected = NativeEngine.getSummary().selectedCount
+                    done.countDown()
+                }
+            }
+            assertTrue(done.await(45, TimeUnit.SECONDS))
+            return selected
+        }
+
+        fun drag(cancel: Boolean) {
+            val original = view.activeTool
+            val start = SystemClock.uptimeMillis()
+            fun touch(action: Int, t: Long, position: Float) {
+                val event = MotionEvent.obtain(start, start + t, action,
+                    view.width * position, view.height * position, 0)
+                try {
+                    assertTrue(view.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+            try {
+                view.activeTool = ToolMode.BoxSelect
+                touch(MotionEvent.ACTION_DOWN, 0, .01f)
+                touch(MotionEvent.ACTION_MOVE, 10, .8f)
+                if (cancel) {
+                    assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+                    view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE))
+                }
+                // A pen can still move before the tip finally leaves the screen.
+                touch(MotionEvent.ACTION_MOVE, 20, .9f)
+                touch(MotionEvent.ACTION_UP, 30, .99f)
+            } finally {
+                view.activeTool = original
+            }
+        }
+
+        assertEquals(0, selectedAfter { view.runOnGLAndRender { NativeEngine.nativeClearSelection() } })
+        assertEquals("Escape must discard the drag until lift", 0, selectedAfter { drag(true) })
+        assertTrue("The next gesture must still work", selectedAfter { drag(false) } > 0)
+
+        fun pressA(modifiers: Int) = selectedAfter {
+            val t = SystemClock.uptimeMillis()
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                view.dispatchKeyEvent(KeyEvent(t, t, action, KeyEvent.KEYCODE_A, 0, modifiers))
+            }
+        }
+        assertEquals(0, selectedAfter { view.runOnGLAndRender { NativeEngine.nativeClearSelection() } })
+        assertEquals("Ctrl+Alt+A must not select all", 0, pressA(KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON))
+        assertTrue("Ctrl+A must still select all", pressA(KeyEvent.META_CTRL_ON) > 0)
+    }
+
     // Run with a clean emulator and the default project, as in device_gate.sh.
     @Test fun namedActionsTraverseViewportAndReportSelection() {
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
@@ -136,6 +196,8 @@ class AccessibilityTest {
                     assertEquals(it.getString(R.string.viewport), view.contentDescription.toString())
                 }
             }
+            checkBoxCancellation(activity, view)
+            step(R.id.next_element_action)
             checkSelectionChange { NativeEngine.nativeClearSelection() }
             step(R.id.next_element_action)
             checkSelectionChange { NativeEngine.nativeSelectAll() }

@@ -42,6 +42,8 @@ class GestureController(
     }
 
     private var downTimeMs = 0L
+    // Zero also marks a stream cancelled while the pen or a finger is still
+    // down. Only a new primary down can start another gesture.
     private var maxPointerCount = 0
     private var pointerDownX = 0f
     private var pointerDownY = 0f
@@ -80,7 +82,7 @@ class GestureController(
             modalDragging = false
             multiTouchSession = false
             accumulatedSnap = 0f
-        } else {
+        } else if (maxPointerCount > 0) {
             maxPointerCount = maxOf(maxPointerCount, pointerCount)
             multiTouchSession = true
             if (longPressFired) {
@@ -92,6 +94,7 @@ class GestureController(
     }
 
     fun onPointerDown(p0x: Float, p0y: Float, p1x: Float, p1y: Float, pointerCount: Int): Output {
+        if (maxPointerCount == 0) return Output.None
         maxPointerCount = maxOf(maxPointerCount, pointerCount)
         multiTouchSession = true
         boxSelecting = false
@@ -113,6 +116,7 @@ class GestureController(
      * Prevents sudden camera/transform jump when lifting one finger out of a 2-finger pinch/pan!
      */
     fun onPointerUp(remainingX: Float, remainingY: Float): Output {
+        if (maxPointerCount == 0) return Output.None
         lastX = remainingX
         lastY = remainingY
         pointerDownX = remainingX
@@ -130,6 +134,7 @@ class GestureController(
         snapStepPx: Float = 26f,
         modalOpActive: Boolean = false
     ): Output {
+        if (maxPointerCount == 0) return Output.None
         // After a 2-finger pinch/pan, ignore residual single-finger motion until all fingers lift!
         if (multiTouchSession) {
             lastX = x
@@ -198,6 +203,7 @@ class GestureController(
     }
 
     fun onMoveTwo(p0x: Float, p0y: Float, p1x: Float, p1y: Float): Output {
+        if (maxPointerCount == 0) return Output.None
         val midX = (p0x + p1x) * 0.5f
         val midY = (p0y + p1y) * 0.5f
         val dist = hypot(p1x - p0x, p1y - p0y).coerceAtLeast(1f)
@@ -225,6 +231,7 @@ class GestureController(
     }
 
     fun onUp(x: Float, y: Float, timeMs: Long, selectMode: SelectMode): Output {
+        if (maxPointerCount == 0) return Output.None
         val elapsed = timeMs - downTimeMs
         val wasLongPress = longPressFired
         val wasTransform = transforming

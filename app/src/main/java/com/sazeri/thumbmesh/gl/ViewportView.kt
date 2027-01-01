@@ -200,7 +200,7 @@ class ViewportView(
         return when (action) {
             R.id.cancel_preview_action -> {
                 if (!modalOpActive) return false
-                onModalCancel()
+                cancelViewportGesture()
                 true
             }
             AccessibilityNodeInfo.ACTION_CLICK -> !modalOpActive && performClick()
@@ -218,16 +218,32 @@ class ViewportView(
         }
     }
 
+    private fun cancelViewportGesture() {
+        removeCallbacks(fireHold)
+        gesture.cancel()
+        tap = null
+        updateNativeLoupe(false, 0f, 0f)
+        onRadialMenu(false, 0f, 0f)
+        onBoxSelectRect(false, 0f, 0f, 0f, 0f)
+        if (modalOpActive) onModalCancel() else handleGesture(GestureController.Output.CancelTransform)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // Only consume the advertised shortcuts. In particular, Ctrl+Alt
+        // combinations must remain available to assistive input services.
         when {
-            keyCode == KeyEvent.KEYCODE_ESCAPE -> if (modalOpActive) onModalCancel() else handleGesture(GestureController.Output.CancelTransform)
+            keyCode == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers() -> cancelViewportGesture()
             modalOpActive -> return super.onKeyDown(keyCode, event)
-            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> performClick()
-            keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> step(-1)
-            event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_Z ->
-                handleGesture(if (event.isShiftPressed) GestureController.Output.RedoTap else GestureController.Output.UndoTap)
-            event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_A -> runOnGLAndRender { NativeEngine.nativeSelectAll() }
-            keyCode == KeyEvent.KEYCODE_F -> runOnGLAndRender(false) { NativeEngine.nativeFrameActive() }
+            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && event.hasNoModifiers() -> performClick()
+            keyCode == KeyEvent.KEYCODE_DPAD_LEFT && event.hasNoModifiers() -> step(-1)
+            keyCode == KeyEvent.KEYCODE_Z && event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) ->
+                handleGesture(GestureController.Output.RedoTap)
+            keyCode == KeyEvent.KEYCODE_Z && event.hasModifiers(KeyEvent.META_CTRL_ON) ->
+                handleGesture(GestureController.Output.UndoTap)
+            keyCode == KeyEvent.KEYCODE_A && event.hasModifiers(KeyEvent.META_CTRL_ON) ->
+                runOnGLAndRender { NativeEngine.nativeSelectAll() }
+            keyCode == KeyEvent.KEYCODE_F && event.hasNoModifiers() ->
+                runOnGLAndRender(false) { NativeEngine.nativeFrameActive() }
             else -> return super.onKeyDown(keyCode, event)
         }
         return true
@@ -319,14 +335,7 @@ class ViewportView(
                 }
             }
 
-            MotionEvent.ACTION_CANCEL -> {
-                removeCallbacks(fireHold)
-                gesture.cancel()
-                updateNativeLoupe(false, 0f, 0f)
-                onRadialMenu(false, 0f, 0f)
-                onBoxSelectRect(false, 0f, 0f, 0f, 0f)
-                if (modalOpActive) onModalCancel() else handleGesture(GestureController.Output.CancelTransform)
-            }
+            MotionEvent.ACTION_CANCEL -> cancelViewportGesture()
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(fireHold)
                 if (event.x != holdX || event.y != holdY) {
