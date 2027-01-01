@@ -65,6 +65,19 @@ class ProjectRepository(private val context: Context) {
         if (!file.isFile) return true
         return runCatching {
             backup.mkdirs()
+            val previous = File(backup, file.name)
+            // A 2.0 scene and its undo file must reach recovery as one generation.
+            // After migration a leftover sidecar must not override embedded history.
+            if (file.resolveSibling(file.name + ".hist").isFile) {
+                val embedded = java.io.DataInputStream(file.inputStream()).use {
+                    require(it.readInt() == 0x544d5348)
+                    Integer.reverseBytes(it.readInt()) == 3
+                }
+                if (!embedded) {
+                    val title = meta(file)?.title ?: return@runCatching false
+                    return@runCatching NativeEngine.nativeCopyDocument(file.path, previous.path, title)
+                }
+            }
             // Some Android filesystems disallow hard links. Sync the previous
             // generation before atomically replacing its backup on the same volume.
             val temp = File.createTempFile("backup_", ".tmp", backup)
@@ -73,7 +86,7 @@ class ProjectRepository(private val context: Context) {
                     file.inputStream().use { input -> check(input.copyTo(output) == file.length()) }
                     output.fd.sync()
                 }
-                temp.renameTo(File(backup, file.name))
+                temp.renameTo(previous)
             } finally {
                 temp.delete()
             }

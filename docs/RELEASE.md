@@ -23,6 +23,8 @@ Use the candidate AAB for delivery checks. Generate APKs for the intended device
 
 Work on copies. Keep an untouched, readable original and record the baseline object counts, bounding boxes, materials and undo cursor. Include a legacy project with a sidecar, a stale sidecar, a truncated document, a long Unicode title, multiple equal titles and a large stack. Test a clean install and an in-place upgrade with the same application ID and signing lineage. Reopen, edit, undo, redo, save, restart, export and restore a portable backup. Do not use uninstall to simulate an upgrade.
 
+For a 2.0 Array project with valid history, verify that Undo changes 36 triangles to 12. Save twice, then restore the previous generation as a copy. It should contain 36 triangles, undo to 12 and redo to 36. The edited project should still open at 12 with Redo available. Save after Redo and restore again. This second copy should open at 12 and redo to 36, even if the old history file is still present.
+
 | Environment | Required observations |
 | --- | --- |
 | Android 8 / API 26 and API 28 | Launch, create, import companions, GL context recreation, save and share. |

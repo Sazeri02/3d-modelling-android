@@ -399,6 +399,44 @@ class DocumentTest {
         assertEquals(PivotMode.Cursor3D, N.getSummary().pivotMode)
     }
 
+    @Test fun firstSaveKeepsLegacyUndoInTheRecoveredGeneration() {
+        // Version 2.0.0 (9bd2027) wrote the default cube and an Array edit in
+        // separate scene and history files. Only the first edit needs migration.
+        val file = "v2-array.tmesh"
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        for (name in listOf(file, "$file.hist")) {
+            val data = assets.open("$name.b64").use { it.readBytes() }
+            repo.projectFile(name).writeBytes(android.util.Base64.decode(data, android.util.Base64.DEFAULT))
+        }
+        assertTrue(repo.loadProject(file))
+        assertFalse(N.getSummary().historyDiscarded)
+        assertEquals(36, N.getSummary().totalTriangles)
+        assertTrue(N.nativeUndo())
+        assertEquals(12, N.getSummary().totalTriangles)
+        repeat(2) { assertTrue(repo.saveCurrent(file)) }
+        val edited = repo.projectFile(file).readBytes()
+        val recovered = requireNotNull(repo.recover(file))
+        assertNotEquals(file, recovered)
+        assertEquals(36, N.getSummary().totalTriangles)
+        assertTrue(N.nativeUndo())
+        assertEquals(12, N.getSummary().totalTriangles)
+        assertTrue(N.nativeRedo())
+        assertEquals(36, N.getSummary().totalTriangles)
+        assertArrayEquals(edited, repo.projectFile(file).readBytes())
+
+        // The old sidecar still exists. A second save must preserve the
+        // embedded redo cursor of the newer single-file document instead.
+        assertTrue(repo.loadProject(file))
+        assertEquals(12, N.getSummary().totalTriangles)
+        assertTrue(N.nativeRedo())
+        assertTrue(repo.saveCurrent(file))
+        assertArrayEquals(edited, File(root, "previous/$file").readBytes())
+        assertNotNull(repo.recover(file))
+        assertEquals(12, N.getSummary().totalTriangles)
+        assertTrue(N.nativeRedo())
+        assertEquals(36, N.getSummary().totalTriangles)
+    }
+
     @Test fun previousGenerationSurvivesDuplicateSave() {
         val file = requireNotNull(repo.createProject("Recover", 0))
         val original = N.getSummary().materials.first().r

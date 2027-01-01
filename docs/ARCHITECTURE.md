@@ -25,7 +25,7 @@ A version 3 TMSH container holds the byte length and contents of a scene snapsho
 
 The engine preflights serialized snapshots with its reader. The scene ceiling is 256 MiB and the container ceiling is 290 MiB. History retention is limited to 128 entries and 32 MiB of compressed snapshots and labels. A single oversized state can prevent undo. These are serialization limits. Peak process memory can be substantially higher.
 
-On Android and POSIX hosts, replacement uses a unique sibling temporary file, a full write loop, file sync, rename and directory sync. A failed final sync can return failure after rename. Repository saves keep a previous private generation. Recovery and portable restore create separate projects. A document provider or a share target has independent durability behavior. OBJ and MTL are separate output files. Export requires both writes, without a cross-file atomicity guarantee.
+On Android and POSIX hosts, replacement uses a unique sibling temporary file, a full write loop, file sync, rename and directory sync. A failed final sync can return failure after rename. Repository saves keep a previous private generation. Before replacing a 2.0 project with a separate history file, the repository writes a self-contained backup. Only a sidecar whose cursor matches the scene is retained. Later saves copy the whole container and ignore a leftover sidecar. Recovery and portable restore create separate projects. A document provider or a share target has independent durability behavior. OBJ and MTL are separate output files. Export requires both writes, without a cross-file atomicity guarantee.
 
 See [release checks](RELEASE.md) and [audit dispositions](AUDIT_STATUS.md).
 
