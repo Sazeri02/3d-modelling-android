@@ -14,10 +14,11 @@ import org.junit.runner.RunWith
 class DocumentTest {
     private val target = InstrumentationRegistry.getInstrumentation().targetContext
     private val root = File(target.cacheDir, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
-    private val repo = ProjectRepository(object : ContextWrapper(target) {
+    private val isolated = object : ContextWrapper(target) {
         override fun getFilesDir() = root
         override fun getCacheDir() = root
-    })
+    }
+    private val repo = ProjectRepository(isolated)
 
     @org.junit.After fun cleanup() { root.deleteRecursively() }
 
@@ -53,6 +54,66 @@ class DocumentTest {
         assertTrue(repo.renameProject(copy.fileName, "New title") != null)
         assertTrue(repo.loadProject(copy.fileName))
         assertEquals("New title", N.getSummary().name)
+    }
+
+    @Test fun staleCallbacksCannotMutateAnotherDocument() {
+        val first = requireNotNull(repo.createProject("A", 0))
+        val second = requireNotNull(repo.createProject("B", 0))
+        val staged = File(root, "late.obj").apply { writeText("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n") }
+        val revision = N.nativeDocumentRevision()
+        assertFalse(repo.importInto(first, staged))
+        assertFalse(repo.saveCurrent(first))
+        assertNull(repo.exportToFile(first, "A", "obj"))
+        assertEquals(revision, N.nativeDocumentRevision())
+        assertEquals("B", N.getSummary().name)
+        val recreated = ProjectRepository(isolated)
+        assertTrue(recreated.loadProject(second))
+        assertFalse(repo.saveCurrent(second))
+        assertFalse(repo.importInto(second, staged))
+        assertTrue(recreated.importInto(second, staged))
+        assertTrue(recreated.saveCurrent(second))
+        assertTrue(recreated.loadProject(first))
+        assertEquals(1, N.getSummary().objects.size)
+        assertTrue(recreated.loadProject(second))
+        assertEquals(2, N.getSummary().objects.size)
+    }
+
+    @Test fun refusedEditsDoNotAdvanceHistory() {
+        requireNotNull(repo.createProject("Refusal", 0))
+        val modifier = N.nativeAddModifier(1)
+        assertTrue(modifier > 0)
+        assertTrue(N.nativeSetObjectFlags(1, true, true))
+        val revision = N.nativeDocumentRevision()
+        assertFalse(N.nativeRenameObject(1, "Locked"))
+        assertFalse(N.nativeToggleModifier(modifier, false))
+        assertFalse(N.nativeRemoveModifier(modifier))
+        assertFalse(N.nativeApplyModifier(modifier))
+        assertFalse(N.nativeDeleteMaterial(-1))
+        assertFalse(N.nativeUpdateMaterial(0, Float.NaN, 0f, 0f, 0f, 0f))
+        assertEquals(revision, N.nativeDocumentRevision())
+        assertTrue(N.nativeSetObjectFlags(1, true, false))
+        assertTrue(N.nativeRenameObject(1, "Unlocked"))
+        assertTrue(N.nativeRemoveModifier(modifier))
+    }
+
+    @Test fun measuredDimensionsFollowPreviewCancelUndoAndReload() {
+        val file = requireNotNull(repo.createProject("Measure", 0))
+        val baseline = N.getSummary().diagnostics
+        assertEquals(1f, baseline.volume, .001f)
+        repeat(3) { assertEquals(baseline, N.getSummary().diagnostics) }
+        assertTrue(N.nativeBeginSession(4, 0))
+        assertTrue(N.nativeUpdateModalOp(.4f, 0f, 0, false, 0))
+        assertEquals(1.4f, N.getSummary().diagnostics.sizeY, .001f)
+        assertTrue(N.nativeCancelSession())
+        assertEquals(baseline, N.getSummary().diagnostics)
+        assertTrue(N.nativeSetObjectTransform(1, 0f, .5f, 0f, 0f, 0f, 0f, 2f, 3f, 4f))
+        assertEquals(24f, N.getSummary().diagnostics.volume, .001f)
+        assertTrue(N.nativeUndo())
+        assertEquals(baseline, N.getSummary().diagnostics)
+        assertTrue(N.nativeRedo())
+        assertTrue(repo.saveCurrent(file))
+        assertTrue(repo.loadProject(file))
+        assertEquals(52f, N.getSummary().diagnostics.surfaceArea, .001f)
     }
 
     @Test fun pivotSurvivesSaveAndUndo() {

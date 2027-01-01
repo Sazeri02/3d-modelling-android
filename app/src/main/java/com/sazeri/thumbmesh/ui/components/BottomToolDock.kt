@@ -1,5 +1,8 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -112,19 +115,20 @@ fun BottomToolDock(
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 SelectMode.entries.forEach { mode ->
-                    val selected = mode == selectMode
+                    val isCurrent = mode == selectMode
                     Box(
                         modifier = Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .background(if (selected) StudioColors.AccentCyan else Color.Transparent)
-                            .clickable { onSelectMode(mode) }
+                            .background(if (isCurrent) StudioColors.AccentCyan else Color.Transparent)
+                            .semantics { selected = isCurrent }
+                            .clickable(role = Role.Tab) { onSelectMode(mode) }
                             .padding(vertical = 7.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = mode.label, maxLines = 1,
-                            color = if (selected) StudioColors.BgDeep else StudioColors.TextMuted,
+                            color = if (isCurrent) StudioColors.BgDeep else StudioColors.TextMuted,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -256,11 +260,12 @@ private fun DockButton(
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .border(1.5.dp, border, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+            .semantics { if (active) selected = true }
+            .clickable(role = Role.Button, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = label, tint = iconColor, modifier = Modifier.size(19.dp))
+        Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(19.dp))
         Text(label, maxLines = 1, color = if (active) tint else StudioColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
     }
 }

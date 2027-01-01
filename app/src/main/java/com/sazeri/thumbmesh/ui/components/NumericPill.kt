@@ -1,5 +1,7 @@
 package com.sazeri.thumbmesh.ui.components
 
+import com.sazeri.thumbmesh.core.numberFromReadout
+import com.sazeri.thumbmesh.core.modelValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,7 +57,7 @@ fun NumericPill(
     val currentStart by androidx.compose.runtime.rememberUpdatedState(onScrubStart)
     var showDialog by remember { mutableStateOf(false) }
     var textInput by remember(valueText) {
-        mutableStateOf(valueText.replace(',', '.').replace(Regex("[^0-9.-]"), "").ifBlank { "0.5" })
+        mutableStateOf(valueText.numberFromReadout().ifBlank { "0.5" })
     }
 
     Column(
@@ -199,7 +201,7 @@ fun NumericPill(
     }
 
     if (showDialog) {
-        val number = textInput.trim().replace(',', '.').toFloatOrNull()?.takeIf { value ->
+        val number = textInput.modelValue()?.takeIf { value ->
             value.isFinite() && when (modalOp?.kind) {
                 ModalOpKind.Inset -> value in 0.02f..0.9f
                 ModalOpKind.LoopCut -> value in 0.05f..0.95f

@@ -1,5 +1,6 @@
 package com.sazeri.thumbmesh.ui
 
+import com.sazeri.thumbmesh.core.modelValue
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,7 +21,7 @@ internal fun PivotDialog(
     custom: (List<Float>) -> Unit
 ) {
     val fields = remember { summary.pivotCoordinates.map { mutableStateOf(it.toString()) } }
-    val values = fields.map { it.value.trim().replace(',', '.').toFloatOrNull() ?: Float.NaN }
+    val values = fields.map { it.value.modelValue() ?: Float.NaN }
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Transform pivot") },

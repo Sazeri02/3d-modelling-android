@@ -56,6 +56,9 @@ For the wider gates on Linux, use Python 3, Node, npm, adb and the Android tools
 npm install --prefix build/validator --no-save gltf-validator@2.0.0-dev.3.10
 export NODE_PATH="$PWD/build/validator/node_modules"
 bash tools/host_gate.sh Release
+# Optional Linux test with g++, Mesa software rendering and EGL/GLES headers.
+# An intentional shader error checks cleanup and retry before normal rendering.
+bash tools/check_graphics.sh build/engine-Release
 bash tools/host_gate.sh Debug
 bash tools/android_gate.sh
 # Select a disposable test device. The script starts and stops the app.

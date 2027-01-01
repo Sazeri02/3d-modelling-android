@@ -4,9 +4,9 @@ The audit baseline is [9bd2027](https://github.com/Sazeri02/3d-modelling-android
 
 | Result | All findings | Original P0 | Meaning |
 | --- | ---: | ---: | --- |
-| Verified | 67 | 10 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
+| Verified | 73 | 10 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
 | Guarded | 10 | 2 | An unsupported action is refused, or the product explicitly limits what it claims. |
-| Partial | 14 | 0 | Changes reduce the problem. Additional implementation, specific device coverage or operational sign-off remains. |
+| Partial | 8 | 0 | Changes reduce the problem. Additional implementation, specific device coverage or operational sign-off remains. |
 
 This is an engineering assessment. Production approval still depends on the [release checklist](RELEASE.md). A successful fixture does not establish correctness for all models. In particular, the editor makes no guarantee of printable solids or universal asset interchange.
 
@@ -29,8 +29,8 @@ This is an engineering assessment. Production approval still depends on the [rel
 | D06 | P1 | Several visible edits have no undo checkpoint | Verified | Checkpoints cover modifier parameters, material, flags, pivot and orientation edits. Host JNI and Android tests exercise parameter, material and pivot undo. Selection alone is not a history step. |
 | D07 | P1 | The 32 MiB history budget is a soft target and restore limits disagree | Verified | Compressed snapshots and labels obey the byte and count budgets. A 20-step large mesh probe retained nine entries totaling 31,662,335 bytes. Oversized snapshots can leave no undo. |
 | D08 | P1 | Gallery actions can delete work immediately or bring it back unexpectedly | Verified | Trash replaces immediate deletion. The current binding is cleared. Device tests check refusal of subsequent saves, restore, duplication and rename. No automatic trash expiry. |
-| D09 | P1 | The atomic-write claim does not cover power loss or fallback replacement | Partial | Synced temporary files, atomic rename, parent directory sync on Android and previous-generation recovery. Failed writes and repeat saves tested. Physical power-cut and disk-full fault injection remain. |
-| D10 | P1 | Project identity can change while an import or gallery action is running | Partial | File and owner checks protect edits, import and export. DocumentTest rejects a stale project key. Delayed provider callbacks across activity recreation need a real provider test. |
+| D09 | P1 | The atomic-write claim does not cover power loss or fallback replacement | Verified | The durability test injects short writes, EINTR, full disk, file sync, rename and directory sync errors. Retryable writes succeed. Earlier failures preserve the original. Directory sync failure reports uncertainty after publishing a complete replacement. Physical power loss remains a release test. |
+| D10 | P1 | Project identity can change while an import or gallery action is running | Verified | Capture the project key and owner before import. DocumentTest rejects delayed callbacks after a project switch and after recreating the owner with the same name. A real cloud picker and slow network remain device checks. |
 
 ## Modeling and solid geometry
 
@@ -112,20 +112,20 @@ This is an engineering assessment. Production approval still depends on the [rel
 | V02 | P1 | Frame can crop even a single cube on a phone | Verified | Framing uses aspect ratio and model extent. Host projection checks found zero of eight corners clipped on 1, 10 and 100 unit cubes in portrait. |
 | V03 | P2 | Top and bottom are tilted and preset timing depends on frame rate | Verified | Presets reach vertical orientations. The measured top forward Z was below 0.000001. Interpolation now uses elapsed seconds. Physical display timing remains to be profiled. |
 | V04 | P1 | An open or import can leave an old viewport under a new summary | Verified | Scene transitions invalidate caches and request fresh renders. Android graphics tests draw four different templates in each of two contexts. Cold-start and restart captures include the cube. |
-| V05 | P1 | Shader failure has no user-facing recovery and two fades are undefined | Partial | Initialization failures surface retry and dismiss controls. Fade intervals use ascending smoothstep arguments. Both test contexts compile and draw. Forced driver failures and recovery still need coverage. |
+| V05 | P1 | Shader failure has no user-facing recovery and two fades are undefined | Verified | Expose retry and error controls and use defined fade functions. The Mesa test forces a shader compile failure, verifies cleanup of partial programs, retries and checks GL errors on subsequent draws. |
 | V06 | P2 | Grid and overlay controls do not fully describe the picture | Verified | Grid spacing follows snap settings. Wire and backface controls describe overlays. The GL probe exercised all seven display modes with no GL errors. Device-specific visual review remains. |
 
 ## Responsiveness and resource use
 
 | ID | Priority | Original finding | Result | Change, evidence and limits |
 | --- | --- | --- | --- | --- |
-| P01 | P0 | A visible edge pick can occupy the editor for seconds | Verified | Object-space picking acceleration. The large-grid test measured 146–154 ms cold and 3.8–6.8 ms median for seven visible edge picks on this host. The audit median was about 25 seconds. Device budgets remain separate. |
+| P01 | P0 | A visible edge pick can occupy the editor for seconds | Verified | The 65,536-face host benchmark recorded 3.84 ms median CPU time over seven warm visible-edge picks, down from about 25 seconds. A separate cold run took 276 ms. Physical-device budgets remain separate. |
 | P02 | P1 | Object motion rebuilds and uploads mesh data | Verified | Object motion reuses local geometry. A 128×128 grid drag in object mode issued zero static buffer uploads. A change of edit mode can still rebuild buffers. |
 | P03 | P1 | Changing one material or display mode invalidates unrelated objects | Verified | Material hashes track used slots. Editing an unused material, orbiting and changing shading modes produced no static uploads in the GL trace. |
 | P04 | P1 | A tiny project can expand to a large working set without warning | Partial | A device-aware expansion estimate refused the next stage at 51,200 triangles in the audited stack. A tiny-budget test checks refusal and stack preservation. There is no hard whole-process cap. |
-| P05 | P1 | Continuous modeling and slider previews rebuild too much work | Partial | Coalesce absolute preview events and commit slider changes on release. FIFO commit and cancel boundaries remain. Full-mesh preview rebuilding and history compression can still be expensive. |
-| P06 | P1 | The main thread waits for native evaluation and directory scans | Partial | Directory work, project transitions and summaries use background dispatchers. Diagnostics no longer clone an entire world mesh. Frame traces under sustained editing on physical devices remain necessary. |
-| P07 | P1 | Saving can block rendering and lifecycle transitions | Partial | Pause schedules IO and saves retain immutable compressed history references. Normal checkpoints decompress and write outside the scene lock. Undo, rename and oversized states can require fresh serialization under lock. Test lifecycle stalls with a large production file. |
+| P05 | P1 | Continuous modeling and slider previews rebuild too much work | Partial | Coalesce absolute previews and commit sliders on release. A JVM test exercises 120 updates with one pending task and ordered commit and cancel. A single update still rebuilds geometry. Large selections need incremental evaluation and frame timing. |
+| P06 | P1 | The main thread waits for native evaluation and directory scans | Verified | Move summary and directory work off the UI thread. Cache diagnostics by object, evaluation and transform. Android tests check dimensions after preview, cancellation, undo and reload. Sustained frame timing needs physical devices. |
+| P07 | P1 | Saving can block rendering and lifecycle transitions | Verified | Pause schedules IO. Repeated saves skip identical revisions. Normal checkpoints retain immutable compressed history and decompress and write outside the scene lock. Tests cover preview saves and previous generations. Undo, rename and oversized snapshots still require fresh capture under lock. |
 
 ## Android workflow and usability
 
@@ -136,9 +136,9 @@ This is an engineering assessment. Production approval still depends on the [rel
 | U03 | P1 | Critical controls lack a reliable accessible interaction path | Partial | Viewport click, accessibility scroll actions and element announcements provide a selection path. Important controls have larger targets. Lint no longer flags the missing click path. TalkBack and switch access still require manual verification. |
 | U04 | P1 | Back navigation and state restoration can abandon an active edit | Partial | Back cancels previews and closes sheets first. Requested identity and key tool state survive recreation. Restart was checked. Live unconfirmed edits are discarded on process loss. Real task restoration during provider access remains to test. |
 | U05 | P1 | Editable projects have no explicit portable backup or restore workflow | Verified | Gallery backup writes a standalone file and restore creates a different ID. Android FileProvider tests verify undo and redo after restoring an imported mesh. |
-| U06 | P1 | Some failed operations still announce success | Partial | Check results for commit, apply, freeze, material assignment, join, deletion and export. Sharing reports handoff only. Some legacy JNI commands still return no detailed refusal reason. |
+| U06 | P1 | Some failed operations still announce success | Verified | Failed edits no longer announce success for apply, material assignment, freeze, join and deletion. A locked-target test checks refusal and unchanged history. Share reports handoff only. Some commands still return a Boolean without a detailed reason. |
 | U07 | P2 | Precision work is hard to inspect and repeat | Verified | Editable numeric TRS, world dimensions, pivot point, frame all, bridge segments, Poke offset and XYZ bisect controls. Device tests verify numeric changes and pivot history. Arbitrary cutting planes and a full repeat-last system are outside this change. |
-| U08 | P2 | Device input and localization support stop at the basic touch workflow | Partial | Numeric fields accept comma or dot. Added stylus and mouse pick radii, wheel zoom, keyboard shortcuts, shortcut help and string resources for core actions. Complete translation and physical input coverage remain. |
+| U08 | P2 | Device input and localization support stop at the basic touch workflow | Partial | JVM tests cover dot and comma decimals, Arabic digits, Unicode minus and exponents. Added stylus and mouse pick radii, wheel zoom, shortcuts, help and string resources for core actions. Complete translation and physical input coverage remain. |
 
 ## Distribution, testing and maintainability
 

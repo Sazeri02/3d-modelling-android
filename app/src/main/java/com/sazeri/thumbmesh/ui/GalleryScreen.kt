@@ -1,5 +1,6 @@
 package com.sazeri.thumbmesh.ui
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -105,10 +106,10 @@ fun GalleryScreen(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             Button(
                 onClick = { showNewDialog = true },
-                modifier = Modifier.weight(1f).height(48.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentCyan)
             ) {
@@ -118,7 +119,7 @@ fun GalleryScreen(
             Button(
                 enabled = hasActive,
                 onClick = onImportModel,
-                modifier = Modifier.height(48.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = StudioColors.SurfaceElevated)
             ) {

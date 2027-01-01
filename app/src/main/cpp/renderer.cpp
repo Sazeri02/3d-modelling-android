@@ -694,6 +694,12 @@ bool Renderer::compilePrograms() {
     lineProgram_ = linkProgram(kLineVert, kLineFrag);
     pointProgram_ = linkProgram(kPointVert, kPointFrag);
     if (!bgProgram_ || !gridProgram_ || !surfaceProgram_ || !lineProgram_ || !pointProgram_) {
+        // Retry can happen on the same EGL context. Release successful siblings
+        // now because the renderer has not yet reached initialized_.
+        for (GLuint* program : {&bgProgram_, &gridProgram_, &surfaceProgram_, &lineProgram_, &pointProgram_}) {
+            if (*program) glDeleteProgram(*program);
+            *program = 0;
+        }
         return false;
     }
 

@@ -95,32 +95,17 @@ class ViewportView(
                 }
             }
         })
-        // Power-efficient demand rendering: renders at full 60+ FPS during gestures/animations and 0% GPU when idle!
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
-    // One queued preview per drag. A queued commit/cancel closes the batch
-    // before a new edit can replace it, preserving FIFO order.
-    private class Batch(@Volatile var block: () -> Unit)
-    private val pending = java.util.concurrent.atomic.AtomicReference<Batch?>(null)
-
-    fun preview(block: () -> Unit) = synchronized(pending) {
-        val previous = pending.get()
-        if (previous != null) { previous.block = block; return }
-        val batch = Batch(block)
-        pending.set(batch)
-        queueEvent {
-            val run = synchronized(pending) {
-                pending.compareAndSet(batch, null)
-                batch.block
-            }
-            run()
-            requestRender()
-        }
+    private val previews = com.sazeri.thumbmesh.core.PreviewQueue { action ->
+        queueEvent { action(); requestRender() }
     }
 
+    fun preview(block: () -> Unit) = previews.submit(block)
+
     fun runOnGLAndRender(refreshSummary: Boolean = true, block: () -> Unit) {
-        pending.set(null)
+        previews.closeBatch()
         queueEvent {
             block()
             val basis = NativeEngine.getCameraBasis()
@@ -380,7 +365,7 @@ class ViewportView(
             }
 
             GestureController.Output.CancelTransform -> {
-                pending.set(null)
+                previews.closeBatch()
                 sequence++
                 onLiveValue(null)
                 queueEvent {
@@ -392,7 +377,7 @@ class ViewportView(
                 }
             }
             GestureController.Output.CommitTransform -> {
-                pending.set(null)
+                previews.closeBatch()
                 sequence++
                 onLiveValue(null)
                 val restoreAxis = axisLock.code

@@ -1,5 +1,6 @@
 package com.sazeri.thumbmesh.ui.components
 
+import com.sazeri.thumbmesh.core.modelValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -225,7 +226,7 @@ fun OutlinerSheet(
                     val initial = listOf(active.posX, active.posY, active.posZ, active.rotX, active.rotY,
                         active.rotZ, active.scaleX, active.scaleY, active.scaleZ)
                     var fields by remember(active.id) { mutableStateOf(initial.map { it.toString() }) }
-                    val values = fields.map { it.trim().replace(',', '.').toFloatOrNull() ?: Float.NaN }
+                    val values = fields.map { it.modelValue() ?: Float.NaN }
                     val valid = values.all { it.isFinite() } && values.drop(6).all { kotlin.math.abs(it) >= .001f }
                     AlertDialog(
                         onDismissRequest = { transformDialog = false },

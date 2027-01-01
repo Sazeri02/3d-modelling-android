@@ -72,8 +72,8 @@ object NativeEngine {
     external fun nativeRenameProject(name: String)
     external fun nativeAddPrimitive(type: Int): Int
     external fun nativeSelectObject(id: Int)
-    external fun nativeRenameObject(id: Int, name: String)
-    external fun nativeSetObjectFlags(id: Int, visible: Boolean, locked: Boolean)
+    external fun nativeRenameObject(id: Int, name: String): Boolean
+    external fun nativeSetObjectFlags(id: Int, visible: Boolean, locked: Boolean): Boolean
     external fun nativeSetObjectTransform(
         id: Int,
         px: Float, py: Float, pz: Float,
@@ -120,9 +120,9 @@ object NativeEngine {
 
     // Modifiers
     external fun nativeAddModifier(type: Int): Int
-    external fun nativeToggleModifier(modId: Int, enabled: Boolean)
+    external fun nativeToggleModifier(modId: Int, enabled: Boolean): Boolean
     external fun nativeReorderModifier(modId: Int, delta: Int): Boolean
-    external fun nativeRemoveModifier(modId: Int)
+    external fun nativeRemoveModifier(modId: Int): Boolean
     external fun nativeApplyModifier(modId: Int): Boolean
     external fun nativeUpdateModifierParams(
         modId: Int,
@@ -134,11 +134,11 @@ object NativeEngine {
         flagA: Boolean,
         flagB: Boolean,
         flagC: Boolean
-    )
+    ): Boolean
 
     // Materials
     external fun nativeAssignMaterial(materialIndex: Int): Boolean
-    external fun nativeUpdateMaterial(matIdx: Int, r: Float, g: Float, b: Float, metallic: Float, roughness: Float)
+    external fun nativeUpdateMaterial(matIdx: Int, r: Float, g: Float, b: Float, metallic: Float, roughness: Float): Boolean
     external fun nativeAddMaterial(name: String, r: Float, g: Float, b: Float, metallic: Float, roughness: Float): Int
     external fun nativeDeleteMaterial(matIdx: Int): Boolean
 

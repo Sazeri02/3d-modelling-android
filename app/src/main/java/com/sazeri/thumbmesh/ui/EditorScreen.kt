@@ -1,5 +1,6 @@
 package com.sazeri.thumbmesh.ui
 
+import com.sazeri.thumbmesh.core.modelValue
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -170,6 +171,11 @@ fun EditorScreen(
         } else {
             toast("Viewport is starting. Try again in a moment.")
         }
+    }
+
+    fun editOrReport(failure: String, action: () -> Boolean) {
+        var applied = false
+        runGL(onUiDone = { if (!applied) toast(failure) }) { applied = action() }
     }
 
     fun checked(success: String, failure: String, action: () -> Boolean) {
@@ -362,7 +368,7 @@ fun EditorScreen(
         var side by remember(id) { androidx.compose.runtime.mutableIntStateOf(0) }
         var cap by remember(id) { mutableStateOf(true) }
         val bisect = id.startsWith("bisect")
-        val number = input.replace(',', '.').toFloatOrNull() ?: Float.NaN
+        val number = input.modelValue() ?: Float.NaN
         val valid = bisect || (number.isFinite() && number>0 &&
             (id!="bridge" || (number<=8 && number==number.toInt().toFloat())))
         androidx.compose.material3.AlertDialog(onDismissRequest = { parameterTool = null },
@@ -534,7 +540,7 @@ fun EditorScreen(
                             closeAllSheets()
                             editingModifierId = addedId
                             toast("Added ${type.label}")
-                        }
+                        } else toast("Cannot add modifier. Check the selection and locks.")
                     }) {
                         addedId = NativeEngine.nativeAddModifier(type.code)
                     }
@@ -545,7 +551,7 @@ fun EditorScreen(
                     editingModifierId = nextId
                 },
                 onToggleModifier = { id, enabled ->
-                    runGL { NativeEngine.nativeToggleModifier(id, enabled) }
+                    editOrReport("Check object lock and active edit") { NativeEngine.nativeToggleModifier(id, enabled) }
                 }
             )
 
@@ -671,12 +677,12 @@ fun EditorScreen(
                     sceneObjects = summary.objects,
                     activeObjectId = summary.activeObjectId,
                     onUpdate = { iA, iB, fA, fB, fC, bA, bB, bC ->
-                        runGL {
+                        editOrReport("Check target, circular dependencies and object lock") {
                             NativeEngine.nativeUpdateModifierParams(editingModifier.id, iA, iB, fA, fB, fC, bA, bB, bC)
                         }
                     },
-                    onToggle = { en -> runGL { NativeEngine.nativeToggleModifier(editingModifier.id, en) } },
-                    onReorder = { delta -> runGL { NativeEngine.nativeReorderModifier(editingModifier.id, delta) } },
+                    onToggle = { en -> editOrReport("Check object lock and active edit") { NativeEngine.nativeToggleModifier(editingModifier.id, en) } },
+                    onReorder = { delta -> editOrReport("Cannot reorder this modifier") { NativeEngine.nativeReorderModifier(editingModifier.id, delta) } },
                     onApply = {
                         val id = editingModifier.id
                         checked("Modifier applied", "Check locks, disabled steps and Boolean targets") {
@@ -685,9 +691,10 @@ fun EditorScreen(
                     },
                     onDelete = {
                         val id = editingModifier.id
-                        runGL(onUiDone = { editingModifierId = null }) {
-                            NativeEngine.nativeRemoveModifier(id)
-                        }
+                        var removed = false
+                        runGL(onUiDone = {
+                            if (removed) editingModifierId = null else toast("Cannot remove this modifier")
+                        }) { removed = NativeEngine.nativeRemoveModifier(id) }
                     },
                     onDismiss = { editingModifierId = null }
                 )
@@ -706,9 +713,9 @@ fun EditorScreen(
                     activeObjectId = summary.activeObjectId,
                     diagnostics = summary.diagnostics,
                     onSelect = { id -> runGL { NativeEngine.nativeSelectObject(id) } },
-                    onRename = { id, newName -> runGL { NativeEngine.nativeRenameObject(id, newName) } },
-                    onToggleVisible = { o -> runGL { NativeEngine.nativeSetObjectFlags(o.id, !o.visible, o.locked) } },
-                    onToggleLocked = { o -> runGL { NativeEngine.nativeSetObjectFlags(o.id, o.visible, !o.locked) } },
+                    onRename = { id, newName -> editOrReport("Check object lock and name") { NativeEngine.nativeRenameObject(id, newName) } },
+                    onToggleVisible = { o -> editOrReport("Cannot change object flags") { NativeEngine.nativeSetObjectFlags(o.id, !o.visible, o.locked) } },
+                    onToggleLocked = { o -> editOrReport("Cannot change object flags") { NativeEngine.nativeSetObjectFlags(o.id, o.visible, !o.locked) } },
                     onDuplicate = { id -> checked("Duplicated", "Cannot duplicate") { NativeEngine.nativeDuplicateObject(id) != 0 } },
                     onDelete = { id -> checked("Object deleted", "Check locks and child transforms") { NativeEngine.nativeDeleteObject(id) } },
                     onMergePair = { pId, sId ->
@@ -724,7 +731,7 @@ fun EditorScreen(
                         checked("Transform updated", "Cannot edit transform") { NativeEngine.nativeSetObjectTransform(id, px, py, pz, rx, ry, rz, sx, sy, sz) }
                     },
                     onSetSmoothShading = { smooth, angle ->
-                        runGL { NativeEngine.nativeSetSmoothShading(smooth, angle) }
+                        editOrReport("Cannot update shading") { NativeEngine.nativeSetSmoothShading(smooth, angle) }
                     },
                     onSetOrigin = { mode ->
                         checked("Origin updated", "Cannot move origin. Check modifiers and locks.") { NativeEngine.nativeSetOrigin(mode) }
@@ -744,13 +751,13 @@ fun EditorScreen(
                     materials = summary.materials,
                     onAssignMaterial = { idx -> checked("Material assigned", "Select editable faces or an object") { NativeEngine.nativeAssignMaterial(idx) } },
                     onUpdateMaterial = { idx, r, g, b, met, rough ->
-                        runGL { NativeEngine.nativeUpdateMaterial(idx, r, g, b, met, rough) }
+                        editOrReport("Cannot update this material") { NativeEngine.nativeUpdateMaterial(idx, r, g, b, met, rough) }
                     },
                     onAddMaterial = { name, r, g, b, met, rough ->
-                        runGL { NativeEngine.nativeAddMaterial(name, r, g, b, met, rough) }
+                        editOrReport("Cannot add material") { NativeEngine.nativeAddMaterial(name, r, g, b, met, rough) >= 0 }
                     },
                     onDeleteMaterial = { idx ->
-                        runGL { NativeEngine.nativeDeleteMaterial(idx) }
+                        editOrReport("Cannot remove this material") { NativeEngine.nativeDeleteMaterial(idx) }
                     },
                     onDismiss = { showMaterials = false }
                 )
