@@ -1,0 +1,137 @@
+package com.sazeri.thumbmesh.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sazeri.thumbmesh.core.ShadingMode
+import com.sazeri.thumbmesh.ui.theme.StudioColors
+
+@Composable
+fun TopBar(
+    projectTitle: String,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    shadingMode: ShadingMode,
+    wireOverlay: Boolean,
+    onOpenGallery: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onCycleShading: () -> Unit,
+    onToggleWire: () -> Unit,
+    onExportGLB: () -> Unit,
+    onExportOBJ: () -> Unit,
+    onImportModel: () -> Unit,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(StudioColors.SurfaceGlass)
+            .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(16.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        IconButton(onClick = onOpenGallery, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.Rounded.Folder, contentDescription = "Projects", tint = StudioColors.TextPrimary, modifier = Modifier.size(20.dp))
+        }
+
+        Text(
+            text = projectTitle,
+            color = StudioColors.TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 4.dp)
+        )
+
+        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(36.dp)) {
+            Icon(
+                Icons.AutoMirrored.Rounded.Undo,
+                contentDescription = "Undo",
+                tint = if (canUndo) StudioColors.TextPrimary else StudioColors.TextMuted.copy(alpha = 0.35f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(36.dp)) {
+            Icon(
+                Icons.AutoMirrored.Rounded.Redo,
+                contentDescription = "Redo",
+                tint = if (canRedo) StudioColors.TextPrimary else StudioColors.TextMuted.copy(alpha = 0.35f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(StudioColors.SurfaceElevated)
+                .clickable(onClick = onCycleShading)
+                .padding(horizontal = 9.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = shadingMode.label,
+                color = StudioColors.AccentCyan,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        IconButton(onClick = onToggleWire, modifier = Modifier.size(36.dp)) {
+            Icon(
+                Icons.Rounded.GridOn,
+                contentDescription = "Wireframe",
+                tint = if (wireOverlay) StudioColors.AccentCyan else StudioColors.TextMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        Box {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Rounded.IosShare, contentDescription = "Save & Export", tint = StudioColors.AccentAmber, modifier = Modifier.size(20.dp))
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text("Save Project") }, onClick = { menuOpen = false; onSave() })
+                DropdownMenuItem(text = { Text("Export GLB (glTF 2.0)") }, onClick = { menuOpen = false; onExportGLB() })
+                DropdownMenuItem(text = { Text("Export OBJ + MTL") }, onClick = { menuOpen = false; onExportOBJ() })
+                DropdownMenuItem(text = { Text("Import GLB / OBJ...") }, onClick = { menuOpen = false; onImportModel() })
+            }
+        }
+    }
+}

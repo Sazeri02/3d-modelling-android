@@ -1,0 +1,1 @@
+-keep class com.sazeri.thumbmesh.core.NativeEngine { *; }
