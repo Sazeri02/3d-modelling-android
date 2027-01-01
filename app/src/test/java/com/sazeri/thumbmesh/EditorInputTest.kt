@@ -37,6 +37,21 @@ class EditorInputTest {
         assertNull("2rad".modelValue(Quantity.Ratio))
     }
 
+    @Test fun quantitiesRoundTripLocalizedDigitsAndRejectUnderflow() {
+        for (tag in listOf("ar-EG", "fr-FR", "en-US")) {
+            val locale = java.util.Locale.forLanguageTag(tag)
+            for (v in listOf(-.00001f, 0f, .5f, 1000.125f, 123456.75f)) {
+                val display = v.modelReadout(locale)
+                assertEquals(display, v, requireNotNull(display.modelValue(Quantity.Length)), 0f)
+            }
+        }
+        assertEquals(-30f, requireNotNull("−٣٠ درجة".modelValue(Quantity.Angle)), 0f)
+        assertEquals(90f, requireNotNull("١٫٥٧٠٧٩٦٣ راديان".modelValue(Quantity.Angle)), .0001f)
+        assertNull("٣ درجات".modelValue(Quantity.Length))
+        for (v in listOf("-1e-5000", "١E-٤٠٠", "0.001e-323", "1e-46")) assertNull(v, v.modelValue())
+        assertEquals(0f, requireNotNull("0.0e-5000".modelValue()), 0f)
+    }
+
     @Test fun decimalSeparatorsAndScientificNotation() {
         for (s in listOf("-0.125", " −0,125 ", "\u061c-٠٫١٢٥", "-1,25e-1", "-.125"))
             assertEquals(-.125f, requireNotNull(s.modelValue()), 1e-6f)

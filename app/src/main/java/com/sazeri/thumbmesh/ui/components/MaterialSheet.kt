@@ -1,5 +1,12 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.res.stringResource
+import com.sazeri.thumbmesh.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -18,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sazeri.thumbmesh.core.MaterialDto
 import com.sazeri.thumbmesh.ui.theme.StudioColors
+
+private val paletteNames = listOf(
+    R.string.white_clay, R.string.obsidian, R.string.crimson, R.string.gold,
+    R.string.emerald, R.string.cyan, R.string.violet, R.string.terracotta
+)
 
 private val kQuickPalette = listOf(
     Triple(0.86f, 0.88f, 0.92f), // White Clay
@@ -59,6 +69,7 @@ fun MaterialSheet(
 ) {
     var selectedIdx by remember { mutableIntStateOf(0) }
     val active = materials.getOrNull(selectedIdx) ?: materials.firstOrNull()
+    val newName = stringResource(R.string.swatch_name, materials.size + 1)
 
     Column(
         modifier = Modifier
@@ -67,23 +78,14 @@ fun MaterialSheet(
             .clip(RoundedCornerShape(22.dp))
             .background(StudioColors.SurfaceElevated)
             .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(22.dp))
+            .verticalScroll(rememberScrollState())
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("PBR Materials", color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = {
-                val p = kQuickPalette[materials.size % kQuickPalette.size]
-                onAddMaterial("Swatch ${materials.size + 1}", p.first, p.second, p.third, 0.18f, 0.35f)
-                selectedIdx = materials.size
-            }) { Text("+ New", color = StudioColors.AccentCyan) }
-            if (materials.size > 1 && active != null) {
-                TextButton(onClick = {
-                    onDeleteMaterial(active.index)
-                    selectedIdx = (selectedIdx - 1).coerceAtLeast(0)
-                }) { Text("Del", color = StudioColors.AccentRed) }
-            }
-            TextButton(onClick = onDismiss) { Text("Close", color = StudioColors.TextMuted) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.materials_title), color = StudioColors.TextPrimary,
+                fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.close), color = StudioColors.TextMuted) }
         }
 
         Row(
@@ -92,26 +94,40 @@ fun MaterialSheet(
         ) {
             materials.forEach { mat ->
                 val isSel = mat.index == (active?.index ?: 0)
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier = Modifier.semantics { contentDescription = mat.name; selected = isSel }
+                        .clickable(role = Role.RadioButton) { selectedIdx = mat.index }
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Box(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(Color(mat.r.coerceIn(0f, 1f), mat.g.coerceIn(0f, 1f), mat.b.coerceIn(0f, 1f)))
                             .border(if (isSel) 2.5.dp else 1.dp, if (isSel) StudioColors.AccentCyan else StudioColors.BorderSubtle, CircleShape)
-                            .clickable { selectedIdx = mat.index }
                     )
                     Text(mat.name.take(8), color = StudioColors.TextMuted, fontSize = 10.sp)
                 }
+            }
+            TextButton(onClick = {
+                val p = kQuickPalette[materials.size % kQuickPalette.size]
+                onAddMaterial(newName, p.first, p.second, p.third, 0.18f, 0.35f)
+                selectedIdx = materials.size
+            }) { Text(stringResource(R.string.material_new), color = StudioColors.AccentCyan) }
+            if (materials.size > 1 && active != null) {
+                val deleteName = stringResource(R.string.material_delete, active.name)
+                TextButton(modifier = Modifier.semantics { contentDescription = deleteName }, onClick = {
+                    onDeleteMaterial(active.index)
+                    selectedIdx = (selectedIdx - 1).coerceAtLeast(0)
+                }) { Text(stringResource(R.string.delete), color = StudioColors.AccentRed) }
             }
         }
 
         if (active != null) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 220.dp)
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 // Quick preset colors
@@ -119,44 +135,55 @@ fun MaterialSheet(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    kQuickPalette.forEach { (r, g, b) ->
+                    kQuickPalette.forEachIndexed { index, (r, g, b) ->
+                        val label = stringResource(paletteNames[index])
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = label
+                                    selected = active.r == r && active.g == g && active.b == b
+                                }
+                                .clickable(role = Role.RadioButton) { onUpdateMaterial(active.index, r, g, b, active.metallic, active.roughness) }
+                                .padding(6.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(Color(r, g, b))
                                 .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(6.dp))
-                                .clickable { onUpdateMaterial(active.index, r, g, b, active.metallic, active.roughness) }
                         )
                     }
                 }
 
                 // RGB Albedo Color Sliders
-                Text("Color RGB (${(active.r * 255).toInt()}, ${(active.g * 255).toInt()}, ${(active.b * 255).toInt()})", color = StudioColors.TextMuted, fontSize = 10.sp)
+                Text(stringResource(R.string.material_rgb, (active.r * 255).toInt(), (active.g * 255).toInt(), (active.b * 255).toInt()), color = StudioColors.TextMuted, fontSize = 10.sp)
                 CommitSlider(
+                    label = stringResource(R.string.red_channel),
                     value = active.r.coerceIn(0f, 1f),
                     onValueChange = { onUpdateMaterial(active.index, it, active.g, active.b, active.metallic, active.roughness) },
                     colors = SliderDefaults.colors(thumbColor = StudioColors.AxisX, activeTrackColor = StudioColors.AxisX)
                 )
                 CommitSlider(
+                    label = stringResource(R.string.green_channel),
                     value = active.g.coerceIn(0f, 1f),
                     onValueChange = { onUpdateMaterial(active.index, active.r, it, active.b, active.metallic, active.roughness) },
                     colors = SliderDefaults.colors(thumbColor = StudioColors.AxisY, activeTrackColor = StudioColors.AxisY)
                 )
                 CommitSlider(
+                    label = stringResource(R.string.blue_channel),
                     value = active.b.coerceIn(0f, 1f),
                     onValueChange = { onUpdateMaterial(active.index, active.r, active.g, it, active.metallic, active.roughness) },
                     colors = SliderDefaults.colors(thumbColor = StudioColors.AxisZ, activeTrackColor = StudioColors.AxisZ)
                 )
 
-                Text("Metallic: ${"%.2f".format(active.metallic)}", color = StudioColors.TextMuted, fontSize = 10.sp)
+                Text(stringResource(R.string.material_value, stringResource(R.string.metallic), active.metallic), color = StudioColors.TextMuted, fontSize = 10.sp)
                 CommitSlider(
+                    label = stringResource(R.string.metallic),
                     value = active.metallic.coerceIn(0f, 1f),
                     onValueChange = { onUpdateMaterial(active.index, active.r, active.g, active.b, it, active.roughness) },
                     valueRange = 0f..1f
                 )
-                Text("Roughness: ${"%.2f".format(active.roughness)}", color = StudioColors.TextMuted, fontSize = 10.sp)
+                Text(stringResource(R.string.material_value, stringResource(R.string.roughness), active.roughness), color = StudioColors.TextMuted, fontSize = 10.sp)
                 CommitSlider(
+                    label = stringResource(R.string.roughness),
                     value = active.roughness.coerceIn(0.04f, 1f),
                     onValueChange = { onUpdateMaterial(active.index, active.r, active.g, active.b, active.metallic, it) },
                     valueRange = 0.04f..1f
@@ -168,7 +195,7 @@ fun MaterialSheet(
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentCyan)
             ) {
-                Text("Assign to Selection / Object", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.material_assign), fontWeight = FontWeight.Bold)
             }
         }
     }

@@ -1,5 +1,12 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.res.stringResource
+import com.sazeri.thumbmesh.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,7 +44,7 @@ fun MeshToolsSheet(
     onDismiss: () -> Unit
 ) {
     var tab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Topology", "Deform", "Edge / UV", "Select")
+    val tabs = listOf(stringResource(R.string.mesh_topology), stringResource(R.string.mod_deform), stringResource(R.string.mesh_edge_uv), stringResource(R.string.select))
 
     Column(
         modifier = Modifier
@@ -46,17 +53,19 @@ fun MeshToolsSheet(
             .clip(RoundedCornerShape(22.dp))
             .background(StudioColors.SurfaceElevated)
             .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(22.dp))
+            .verticalScroll(rememberScrollState())
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Pro Mesh Tools", color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = onDismiss) { Text("Close", color = StudioColors.TextMuted) }
+            Text(stringResource(R.string.mesh_title), color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.close), color = StudioColors.TextMuted) }
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .clip(RoundedCornerShape(12.dp))
                 .background(StudioColors.BgDeep)
                 .padding(3.dp),
@@ -70,12 +79,12 @@ fun MeshToolsSheet(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (sel) StudioColors.AccentCyan else Color.Transparent)
-                        .clickable { tab = idx }
-                        .padding(vertical = 6.dp)
-                        .let { it },
+                        .semantics { selected = sel }
+                        .clickable(role = Role.Tab) { tab = idx }
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
             }
@@ -85,22 +94,22 @@ fun MeshToolsSheet(
             0 -> {
                 ToolChipRow(
                     listOf(
-                        "Bridge" to "bridge",
-                        "Fill Face" to "fill",
-                        "Poke" to "poke",
-                        "Connect" to "connect",
-                        "Dissolve" to "dissolve"
+                        stringResource(R.string.bridge) to "bridge",
+                        stringResource(R.string.fill_face) to "fill",
+                        stringResource(R.string.poke) to "poke",
+                        stringResource(R.string.connect) to "connect",
+                        stringResource(R.string.dissolve) to "dissolve"
                     ),
                     StudioColors.AccentCyan,
                     onAction
                 )
                 ToolChipRow(
                     listOf(
-                        "Sub-D Smooth" to "subdiv_cc",
-                        "Sub-D Simple" to "subdiv_simple",
-                        "Tris → Quads" to "quadrangulate",
-                        "Triangulate" to "triangulate",
-                        "Bisect Y" to "bisect_y"
+                        stringResource(R.string.subdivide_smooth) to "subdiv_cc",
+                        stringResource(R.string.subdivide_simple) to "subdiv_simple",
+                        stringResource(R.string.to_quads) to "quadrangulate",
+                        stringResource(R.string.triangulate) to "triangulate",
+                        stringResource(R.string.bisect_y) to "bisect_y"
                     ),
                     Color(0xFFA78BFA),
                     onAction
@@ -109,22 +118,22 @@ fun MeshToolsSheet(
             1 -> {
                 ToolChipRow(
                     listOf(
-                        "Smooth" to "smooth",
-                        "Flatten" to "flatten",
-                        "Merge Center" to "merge",
+                        stringResource(R.string.smooth) to "smooth",
+                        stringResource(R.string.flatten) to "flatten",
+                        stringResource(R.string.merge_center) to "merge",
                         androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.weld) to "weld",
-                        "Symmetrize X" to "symmetrize_x"
+                        stringResource(R.string.symmetrize_x) to "symmetrize_x"
                     ),
                     StudioColors.AccentGreen,
                     onAction
                 )
                 ToolChipRow(
                     listOf(
-                        "Separate" to "separate",
-                        "Dup Faces" to "dup_faces",
-                        "Flip Normals" to "flip_normals",
-                        "Recalc Outside" to "recalc_normals",
-                        "Repair" to "repair"
+                        stringResource(R.string.separate) to "separate",
+                        stringResource(R.string.dup_faces) to "dup_faces",
+                        stringResource(R.string.flip_normals) to "flip_normals",
+                        stringResource(R.string.recalc_outside) to "recalc_normals",
+                        stringResource(R.string.repair) to "repair"
                     ),
                     StudioColors.AccentAmber,
                     onAction
@@ -133,22 +142,22 @@ fun MeshToolsSheet(
             2 -> {
                 ToolChipRow(
                     listOf(
-                        "Crease 1.0" to "crease_full",
-                        "Crease 0.5" to "crease_half",
-                        "Clear Crease" to "crease_clear",
-                        "Mark Sharp" to "sharp_on",
-                        "Clear Sharp" to "sharp_off"
+                        stringResource(R.string.crease_full) to "crease_full",
+                        stringResource(R.string.crease_half) to "crease_half",
+                        stringResource(R.string.crease_clear) to "crease_clear",
+                        stringResource(R.string.mark_sharp) to "sharp_on",
+                        stringResource(R.string.clear_sharp) to "sharp_off"
                     ),
                     Color(0xFFF472B6),
                     onAction
                 )
                 ToolChipRow(
                     listOf(
-                        "UV Box" to "uv_box",
-                        "UV Planar" to "uv_planar",
-                        "UV Cylinder" to "uv_cyl",
-                        "UV Sphere" to "uv_sphere",
-                        "Bisect X" to "bisect_x", "Bisect Z" to "bisect_z"
+                        stringResource(R.string.uv_box) to "uv_box",
+                        stringResource(R.string.uv_planar) to "uv_planar",
+                        stringResource(R.string.uv_cylinder) to "uv_cyl",
+                        stringResource(R.string.uv_sphere) to "uv_sphere",
+                        stringResource(R.string.bisect_x) to "bisect_x", stringResource(R.string.bisect_z) to "bisect_z"
                     ),
                     StudioColors.AccentCyan,
                     onAction
@@ -157,21 +166,21 @@ fun MeshToolsSheet(
             3 -> {
                 ToolChipRow(
                     listOf(
-                        "All" to "sel_all",
-                        "Clear" to "sel_clear",
-                        "Invert" to "sel_invert",
-                        "Grow +" to "sel_grow",
-                        "Shrink −" to "sel_shrink"
+                        stringResource(R.string.sel_all) to "sel_all",
+                        stringResource(R.string.sel_clear) to "sel_clear",
+                        stringResource(R.string.sel_invert) to "sel_invert",
+                        stringResource(R.string.sel_grow) to "sel_grow",
+                        stringResource(R.string.sel_shrink) to "sel_shrink"
                     ),
                     StudioColors.AccentCyan,
                     onAction
                 )
                 ToolChipRow(
                     listOf(
-                        "Coplanar" to "sel_coplanar",
-                        "Boundary" to "sel_boundary",
-                        "Sharp >35°" to "sel_sharp",
-                        "Non-Manifold" to "sel_nonmanifold"
+                        stringResource(R.string.sel_coplanar) to "sel_coplanar",
+                        stringResource(R.string.sel_boundary) to "sel_boundary",
+                        stringResource(R.string.sel_sharp) to "sel_sharp",
+                        stringResource(R.string.sel_nonmanifold) to "sel_nonmanifold"
                     ),
                     StudioColors.AccentAmber,
                     onAction
@@ -201,8 +210,9 @@ private fun ToolChipRow(
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.BgDeep)
                     .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                    .clickable { onAction(id) }
-                    .padding(horizontal = 11.dp, vertical = 8.dp)
+                    .clickable(role = Role.Button) { onAction(id) }
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .padding(horizontal = 11.dp, vertical = 14.dp)
             )
         }
     }

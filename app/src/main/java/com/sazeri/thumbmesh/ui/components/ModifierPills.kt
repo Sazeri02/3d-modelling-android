@@ -177,6 +177,7 @@ fun ModifierInspectorCard(
             .clip(RoundedCornerShape(20.dp))
             .background(StudioColors.SurfaceElevated)
             .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(20.dp))
+            .verticalScroll(rememberScrollState())
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -224,6 +225,7 @@ fun ModifierInspectorCard(
                 ModifierType.Array -> {
                     Text(stringResource(R.string.mod_count, mod.intA), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(
+                        label = stringResource(R.string.array_count),
                         value = mod.intA.toFloat().coerceIn(1f, 16f),
                         onValueChange = { onUpdate(it.toInt(), 0, mod.floatA, mod.floatB, mod.floatC, false, false, false) },
                         valueRange = 1f..16f,
@@ -231,17 +233,20 @@ fun ModifierInspectorCard(
                     )
                     Text(stringResource(R.string.mod_offset, mod.floatA, mod.floatC), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(
+                        label = stringResource(R.string.offset_x),
                         value = mod.floatA.coerceIn(-3f, 3f),
                         onValueChange = { onUpdate(mod.intA, 0, it, mod.floatB, mod.floatC, false, false, false) },
                         valueRange = -3f..3f
                     )
                     CommitSlider(
+                        label = stringResource(R.string.offset_y),
                         value = mod.floatC.coerceIn(-2f, 2f),
                         onValueChange = { onUpdate(mod.intA, 0, mod.floatA, mod.floatB, it, false, false, false) },
                         valueRange = -2f..2f
                     )
                     Text(stringResource(R.string.twist_y, mod.floatB), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(
+                        label = stringResource(R.string.array_twist),
                         value = mod.floatB.coerceIn(-90f, 90f),
                         onValueChange = { onUpdate(mod.intA, 0, mod.floatA, it, mod.floatC, false, false, false) },
                         valueRange = -90f..90f
@@ -250,18 +255,21 @@ fun ModifierInspectorCard(
                 ModifierType.Bevel -> {
                     Text(stringResource(R.string.mod_width, mod.floatA), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(
+                        label = stringResource(R.string.bevel_width),
                         value = mod.floatA.coerceIn(0.00001f, 0.4f),
                         onValueChange = { onUpdate(mod.intA, 0, it, mod.floatB, mod.floatC, false, false, false) },
                         valueRange = 0.00001f..0.4f
                     )
                     Text(stringResource(R.string.mod_segments, mod.intA, mod.floatB), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(
+                        label = stringResource(R.string.segments),
                         value = mod.intA.toFloat().coerceIn(1f, 6f),
                         onValueChange = { onUpdate(it.toInt(), 0, mod.floatA, mod.floatB, mod.floatC, false, false, false) },
                         valueRange = 1f..6f,
                         steps = 4
                     )
                     CommitSlider(
+                        label = stringResource(R.string.bevel_profile),
                         value = mod.floatB.coerceIn(0.1f, 1.0f),
                         onValueChange = { onUpdate(mod.intA, 0, mod.floatA, it, mod.floatC, false, false, false) },
                         valueRange = 0.1f..1.0f
@@ -270,6 +278,7 @@ fun ModifierInspectorCard(
                 ModifierType.Subdivision -> {
                     Text(stringResource(R.string.mod_level, mod.intA), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(
+                        label = stringResource(R.string.subdivision_level),
                         value = mod.intA.toFloat().coerceIn(1f, 3f),
                         onValueChange = { onUpdate(it.toInt(), 0, 0f, 0f, 0f, false, false, false) },
                         valueRange = 1f..3f,
@@ -303,11 +312,13 @@ fun ModifierInspectorCard(
                 ModifierType.Solidify -> {
                     Text(stringResource(R.string.mod_thickness, mod.floatA, mod.floatB), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(
+                        label = stringResource(R.string.solid_thickness),
                         value = mod.floatA.coerceIn(0.01f, 0.5f),
                         onValueChange = { onUpdate(0, 0, it, mod.floatB, 0f, mod.flagA, false, false) },
                         valueRange = 0.01f..0.5f
                     )
                     CommitSlider(
+                        label = stringResource(R.string.solid_offset),
                         value = mod.floatB.coerceIn(-1f, 1f),
                         onValueChange = { onUpdate(0, 0, mod.floatA, it, 0f, mod.flagA, false, false) },
                         valueRange = -1f..1f
@@ -334,6 +345,7 @@ fun ModifierInspectorCard(
                     if (mod.intA == 2) {
                         Text(stringResource(R.string.taper_factor, mod.floatB), color = StudioColors.TextMuted, fontSize = 11.sp)
                         CommitSlider(
+                            label = stringResource(R.string.taper_amount),
                             value = mod.floatB.coerceIn(-1.2f, 1.8f),
                             onValueChange = { onUpdate(mod.intA, mod.intB, mod.floatA, it, 0f, false, false, false) },
                             valueRange = -1.2f..1.8f
@@ -341,6 +353,7 @@ fun ModifierInspectorCard(
                     } else {
                         Text(stringResource(R.string.angle_degrees, mod.floatA), color = StudioColors.TextMuted, fontSize = 11.sp)
                         CommitSlider(
+                            label = stringResource(R.string.deform_angle),
                             value = mod.floatA.coerceIn(-180f, 180f),
                             onValueChange = { onUpdate(mod.intA, mod.intB, it, mod.floatB, 0f, false, false, false) },
                             valueRange = -180f..180f
@@ -350,6 +363,7 @@ fun ModifierInspectorCard(
                 ModifierType.Wireframe -> {
                     Text(stringResource(R.string.strut_thickness, mod.floatA), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(
+                        label = stringResource(R.string.wire_thickness),
                         value = mod.floatA.coerceIn(0.01f, 0.25f),
                         onValueChange = { onUpdate(0, 0, it, 0f, 0f, false, false, false) },
                         valueRange = 0.01f..0.25f
@@ -358,11 +372,13 @@ fun ModifierInspectorCard(
                 ModifierType.Displace -> {
                     Text(stringResource(R.string.mod_strength, mod.floatA, mod.floatB), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(
+                        label = stringResource(R.string.displace_strength),
                         value = mod.floatA.coerceIn(-0.8f, 0.8f),
                         onValueChange = { onUpdate(mod.intA, 0, it, mod.floatB, 0f, false, false, false) },
                         valueRange = -0.8f..0.8f
                     )
                     CommitSlider(
+                        label = stringResource(R.string.displace_scale),
                         value = mod.floatB.coerceIn(0.4f, 8.0f),
                         onValueChange = { onUpdate(mod.intA, 0, mod.floatA, it, 0f, false, false, false) },
                         valueRange = 0.4f..8.0f

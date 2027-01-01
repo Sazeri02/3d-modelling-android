@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.ViewGroup
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -124,10 +125,16 @@ class AccessibilityTest {
                 view.modalOpActive = true
                 try {
                     assertFalse(view.performAccessibilityAction(R.id.next_element_action, null))
-                    assertFalse(view.createAccessibilityNodeInfo().actionList.any { it.id == R.id.next_element_action })
+                    val preview = view.createAccessibilityNodeInfo()
+                    assertFalse(preview.isClickable)
+                    assertFalse(view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+                    assertFalse(preview.actionList.any { it.id == R.id.next_element_action })
+                    assertTrue(preview.actionList.any { it.id == R.id.cancel_preview_action && !it.label.isNullOrBlank() })
                 } finally {
                     view.modalOpActive = false
                 }
+                assertTrue(view.createAccessibilityNodeInfo().isClickable)
+                assertFalse(view.performAccessibilityAction(R.id.cancel_preview_action, null))
             }
         }
     }

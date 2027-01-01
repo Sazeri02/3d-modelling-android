@@ -1,5 +1,10 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.sizeIn
+import com.sazeri.thumbmesh.core.modelReadout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -35,7 +40,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -93,18 +97,19 @@ fun OutlinerSheet(
             .clip(RoundedCornerShape(22.dp))
             .background(StudioColors.SurfaceElevated)
             .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(22.dp))
+            .verticalScroll(rememberScrollState())
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Scene (${objects.size})", color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.scene_total, objects.size), color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (objects.size >= 2 && tab == 0) {
                 TextButton(onClick = { mergePickerOpen = !mergePickerOpen }) {
                     Icon(Icons.AutoMirrored.Rounded.MergeType, contentDescription = null, modifier = Modifier.size(16.dp), tint = StudioColors.AccentCyan)
-                    Text("Join", fontSize = 11.sp, color = StudioColors.AccentCyan)
+                    Text(stringResource(R.string.join), fontSize = 11.sp, color = StudioColors.AccentCyan)
                 }
             }
-            TextButton(onClick = onDismiss) { Text("Close", color = StudioColors.TextMuted) }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.close), color = StudioColors.TextMuted) }
         }
 
         // Tabs: Hierarchy vs Active Object Inspector
@@ -144,7 +149,7 @@ fun OutlinerSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Join with:", color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.join_with), color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     others.forEach { o ->
                         Text(
                             text = o.name,
@@ -154,11 +159,12 @@ fun OutlinerSheet(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(StudioColors.BgDeep)
                                 .border(1.dp, StudioColors.AccentCyan.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                                .clickable {
+                                .clickable(role = Role.Button) {
                                     mergePickerOpen = false
                                     onMergePair(active.id, o.id)
                                 }
-                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .padding(horizontal = 10.dp, vertical = 14.dp)
                         )
                     }
                 }
@@ -179,17 +185,17 @@ fun OutlinerSheet(
                             .background(if (isActive) StudioColors.AccentCyan.copy(alpha = 0.16f) else StudioColors.BgDeep)
                             .border(1.dp, if (isActive) StudioColors.AccentCyan else StudioColors.BorderSubtle, RoundedCornerShape(12.dp))
                             .semantics { selected = isActive }
-                            .clickable { onSelect(obj.id) }
+                            .clickable(role = Role.Button) { onSelect(obj.id) }
                             .padding(start = 10.dp, end = 2.dp, top = 3.dp, bottom = 3.dp)
                     ) {
-                        Column {
+                        Column(Modifier.heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
                             Text(
                                 text = (if (hasParent) "↳ " else "") + obj.name,
                                 color = StudioColors.TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            Text("${obj.faces}f · ${obj.vertices}v · ${obj.modifierCount} mods", color = StudioColors.TextMuted, fontSize = 10.sp)
+                            Text(stringResource(R.string.object_stats, obj.faces, obj.vertices, obj.modifierCount), color = StudioColors.TextMuted, fontSize = 10.sp)
                         }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         IconButton(onClick = { renameTarget = obj; renameText = obj.name }, modifier = Modifier.size(48.dp)) {
@@ -235,7 +241,8 @@ fun OutlinerSheet(
                 if (transformDialog) {
                     val initial = listOf(active.posX, active.posY, active.posZ, active.rotX, active.rotY,
                         active.rotZ, active.scaleX, active.scaleY, active.scaleZ)
-                    var fields by remember(active.id) { mutableStateOf(initial.map { it.toString() }) }
+                    val locale = LocalContext.current.resources.configuration.locales[0]
+                    var fields by remember(active.id) { mutableStateOf(initial.map { it.modelReadout(locale) }) }
                     val values = fields.mapIndexed { index, text ->
                         val quantity = when (index / 3) {
                             0 -> Quantity.Length
@@ -250,20 +257,21 @@ fun OutlinerSheet(
                         title = { Text(stringResource(R.string.local_transform)) },
                         text = {
                             Column(Modifier.verticalScroll(rememberScrollState())) {
-                                listOf("Position (m)", "Rotation (°)", "Scale").forEachIndexed { row, title ->
+                                listOf(stringResource(R.string.position_m), stringResource(R.string.rotation_deg), stringResource(R.string.scale)).forEachIndexed { row, title ->
                                     Text(title)
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         repeat(3) { col ->
                                             val index = row*3 + col
+                                            val fieldName = stringResource(R.string.transform_field, title, "XYZ"[col].toString())
                                             OutlinedTextField(value = fields[index], onValueChange = { change ->
                                                 fields = fields.toMutableList().apply { set(index, change) }
                                             }, label = { Text("XYZ"[col].toString()) }, singleLine = true,
                                                 isError = !values[index].isFinite() || (row == 2 && kotlin.math.abs(values[index]) < .001f),
-                                                modifier = Modifier.weight(1f))
+                                                modifier = Modifier.weight(1f).semantics { contentDescription = fieldName })
                                         }
                                     }
                                 }
-                                if (!valid) Text("Enter finite values. Scale magnitude must be at least 0.001.")
+                                if (!valid) Text(stringResource(R.string.invalid_scale))
                             }
                         },
                         confirmButton = {
@@ -278,22 +286,21 @@ fun OutlinerSheet(
                 }
                 // Transform numeric readout + reset/freeze/origin actions
                 Text(
-                    text = "Pos (${"%.2f".format(active.posX)}, ${"%.2f".format(active.posY)}, ${"%.2f".format(active.posZ)}) · " +
-                        "Rot (${"%.0f".format(active.rotX)}°, ${"%.0f".format(active.rotY)}°, ${"%.0f".format(active.rotZ)}°) · " +
-                        "Scale (${"%.2f".format(active.scaleX)}, ${"%.2f".format(active.scaleY)}, ${"%.2f".format(active.scaleZ)})",
+                    text = stringResource(R.string.transform_readout, active.posX, active.posY, active.posZ,
+                        active.rotX, active.rotY, active.rotZ, active.scaleX, active.scaleY, active.scaleZ),
                     color = StudioColors.TextMuted,
                     fontSize = 10.sp
                 )
 
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    InspectorChip("Edit values") { transformDialog = true }
-                    InspectorChip("Reset TRS") {
+                    InspectorChip(stringResource(R.string.edit_values)) { transformDialog = true }
+                    InspectorChip(stringResource(R.string.reset_trs)) {
                         onUpdateTransform(active.id, 0f, 0f, 0f, 0f, 0f, 0f, 1f, 1f, 1f)
                     }
-                    InspectorChip("Freeze TRS", onClick = onFreezeTransforms)
-                    InspectorChip("Origin Center") { onSetOrigin(0) }
-                    InspectorChip("Origin Bottom") { onSetOrigin(1) }
-                    InspectorChip("Origin World") { onSetOrigin(2) }
+                    InspectorChip(stringResource(R.string.freeze_trs), onClick = onFreezeTransforms)
+                    InspectorChip(stringResource(R.string.origin_center)) { onSetOrigin(0) }
+                    InspectorChip(stringResource(R.string.origin_bottom)) { onSetOrigin(1) }
+                    InspectorChip(stringResource(R.string.origin_world)) { onSetOrigin(2) }
                 }
 
                 // Parent selector
@@ -302,8 +309,8 @@ fun OutlinerSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Parent:", color = StudioColors.TextMuted, fontSize = 11.sp)
-                    InspectorChip("None", active.parentId == 0) { onSetParent(active.id, 0) }
+                    Text(stringResource(R.string.parent_label), color = StudioColors.TextMuted, fontSize = 11.sp)
+                    InspectorChip(stringResource(R.string.no_parent), active.parentId == 0) { onSetParent(active.id, 0) }
                     objects.filter { it.id != active.id }.forEach { cand ->
                         InspectorChip(cand.name, active.parentId == cand.id) { onSetParent(active.id, cand.id) }
                     }
@@ -311,14 +318,17 @@ fun OutlinerSheet(
 
                 // Smooth Shading & Auto-Smooth Angle
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Smooth Shading (${"%.0f".format(active.autoSmoothAngleDeg)}°)", color = StudioColors.TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    val smoothLabel = stringResource(R.string.smooth_shading, active.autoSmoothAngleDeg)
+                    Text(smoothLabel, color = StudioColors.TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     Switch(
+                        modifier = Modifier.semantics { contentDescription = smoothLabel },
                         checked = active.smoothShading,
                         onCheckedChange = { onSetSmoothShading(it, active.autoSmoothAngleDeg) }
                     )
                 }
                 if (active.smoothShading) {
-                    Slider(
+                    CommitSlider(
+                        label = stringResource(R.string.smooth_angle),
                         value = active.autoSmoothAngleDeg.coerceIn(5f, 120f),
                         onValueChange = { onSetSmoothShading(true, it) },
                         valueRange = 5f..120f
@@ -331,13 +341,13 @@ fun OutlinerSheet(
     if (renameTarget != null) {
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            title = { Text("Rename Object") },
+            title = { Text(stringResource(R.string.rename_object)) },
             text = {
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
                     singleLine = true,
-                    label = { Text("Name") }
+                    label = { Text(stringResource(R.string.name_label)) }
                 )
             },
             confirmButton = {
@@ -355,17 +365,19 @@ fun OutlinerSheet(
 }
 
 @Composable
-private fun InspectorChip(label: String, active: Boolean = false, onClick: () -> Unit) {
+private fun InspectorChip(label: String, active: Boolean? = null, onClick: () -> Unit) {
     Text(
         text = label,
-        color = if (active) StudioColors.BgDeep else StudioColors.TextPrimary,
+        color = if (active == true) StudioColors.BgDeep else StudioColors.TextPrimary,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (active) StudioColors.AccentCyan else StudioColors.BgDeep)
+            .background(if (active == true) StudioColors.AccentCyan else StudioColors.BgDeep)
             .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp)
+            .semantics { if (active != null) selected = active }
+            .clickable(role = Role.Button, onClick = onClick)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .padding(horizontal = 10.dp, vertical = 14.dp)
     )
 }

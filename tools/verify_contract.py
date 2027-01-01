@@ -1,6 +1,7 @@
-"""Fail on JNI signature or shared enum drift, without loading Android."""
+"""Fail on JNI signature, string format or shared enum drift, without loading Android."""
 from pathlib import Path
 import re
+import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
 kotlin = root / 'app/src/main/java/com/sazeri/thumbmesh/core'
@@ -35,3 +36,24 @@ for name, body in re.findall(r'enum class (\w+)\([^{]+\)\s*\{([^}]+)', models):
     count += 1
 assert count >= 10
 print(len(expected), 'JNI signatures and', count, 'shared enum contracts checked')
+
+# A translated formatter must accept exactly the arguments used at its call site.
+def message_contract(directory):
+    messages = {}
+    for item in ET.parse(root / 'app/src/main/res' / directory / 'strings.xml').getroot():
+        if item.tag != 'string':
+            continue
+        key = item.attrib['name']
+        text = ''.join(item.itertext()).replace('%%', '')
+        assert key not in messages and text.strip(), (directory, key)
+        args = re.findall(r'%\d+\$[.\d]*[a-zA-Z]', text)
+        assert len(args) == text.count('%'), (directory, key, text)
+        messages[key] = sorted(args)
+    return messages
+
+
+default = message_contract('values')
+arabic = message_contract('values-ar')
+assert default and default == arabic, [(key, default.get(key), arabic.get(key))
+    for key in default.keys() | arabic.keys() if default.get(key) != arabic.get(key)]
+print(len(default), 'English and Arabic messages with matching formatting arguments')

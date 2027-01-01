@@ -35,13 +35,19 @@ class ViewportView(
     var activeTool: ToolMode = ToolMode.Select
     var selectMode: SelectMode = SelectMode.Face
         set(value) {
-            if (field != value) contentDescription = context.getString(R.string.viewport)
+            if (field != value && !modalOpActive) contentDescription = context.getString(R.string.viewport)
             field = value
         }
     var selectAction: SelectAction = SelectAction.Replace
     var axisLock: AxisLock = AxisLock.Free
     var snapSettings: SnapSettings = SnapSettings()
     var modalOpActive: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            isClickable = !value
+            contentDescription = context.getString(if (value) R.string.preview_active else R.string.viewport)
+        }
 
     private val gesture = GestureController(touchSlopPx = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat())
     private var pickRadius = 38f * resources.displayMetrics.density
@@ -68,15 +74,15 @@ class ViewportView(
                 if (!NativeEngine.nativeInitGL()) {
                     post {
                         android.app.AlertDialog.Builder(context)
-                            .setTitle("Viewport unavailable")
-                            .setMessage("OpenGL could not initialize. Your project is still available. Retry or return to the gallery.")
-                            .setPositiveButton("Retry") { _, _ ->
+                            .setTitle(context.getString(R.string.viewport_error))
+                            .setMessage(context.getString(R.string.viewport_message))
+                            .setPositiveButton(context.getString(R.string.retry)) { _, _ ->
                                 queueEvent {
                                     if (NativeEngine.nativeInitGL()) requestRender()
-                                    else post { onToast("OpenGL initialization failed") }
+                                    else post { onToast(context.getString(R.string.gl_failed)) }
                                 }
                             }
-                            .setNegativeButton("Dismiss", null).show()
+                            .setNegativeButton(context.getString(R.string.dismiss), null).show()
                     }
                     return
                 }
@@ -140,6 +146,7 @@ class ViewportView(
         runOnGLAndRender {
             val index = NativeEngine.nativeStepSelection(delta)
             if (index >= 0) post {
+                if (modalOpActive) return@post
                 val kind = context.getString(when (selectMode) {
                     SelectMode.Object -> R.string.element_object
                     SelectMode.Vertex -> R.string.element_vertex
@@ -155,19 +162,23 @@ class ViewportView(
     private var tap: GestureController.Output.PickTap? = null
 
     override fun performClick(): Boolean {
+        if (modalOpActive) return false
         super.performClick()
         val pick = tap
         tap = null
         if (pick != null) {
             contentDescription = context.getString(R.string.viewport)
             handleGesture(pick)
-        } else if (!modalOpActive) step(1)
+        } else step(1)
         return true
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
-        if (modalOpActive) return
+        if (modalOpActive) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.cancel_preview_action, context.getString(R.string.cancel)))
+            return
+        }
         info.isScrollable = true
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.next_element_action, context.getString(R.string.next_element)))
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.previous_element_action, context.getString(R.string.previous_element)))
@@ -177,6 +188,12 @@ class ViewportView(
 
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
         return when (action) {
+            R.id.cancel_preview_action -> {
+                if (!modalOpActive) return false
+                onModalCancel()
+                true
+            }
+            AccessibilityNodeInfo.ACTION_CLICK -> !modalOpActive && performClick()
             R.id.next_element_action, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> {
                 if (modalOpActive) return false
                 step(1)
@@ -346,7 +363,7 @@ class ViewportView(
                     val ax = if (activeGizmoAxisOverride >= 0) activeGizmoAxisOverride else fallbackAxis
                     if (NativeEngine.nativeBeginSession(toolCode, ax)) {
                         NativeEngine.nativeUpdateScreenTransform(output.totalDx, output.totalDy, ax)
-                    } else post { onToast("Select editable geometry first") }
+                    } else post { onToast(context.getString(R.string.editable_required)) }
                     requestRender()
                 }
             }
@@ -386,7 +403,7 @@ class ViewportView(
                     post {
                         if (cnt > 0) {
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            onToast("Selected $cnt")
+                            onToast(context.getString(R.string.selected_count, cnt))
                         }
                         onStateChanged()
                     }
@@ -440,7 +457,7 @@ class ViewportView(
                     post {
                         if (ok) {
                             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                            onToast("Edge loop selected")
+                            onToast(context.getString(R.string.loop_selected))
                         }
                         onStateChanged()
                     }
@@ -467,7 +484,7 @@ class ViewportView(
                     post {
                         if (ok) {
                             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onToast("Undo")
+                            onToast(context.getString(R.string.undo))
                         }
                         onStateChanged()
                     }
@@ -481,7 +498,7 @@ class ViewportView(
                     post {
                         if (ok) {
                             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onToast("Redo")
+                            onToast(context.getString(R.string.redo))
                         }
                         onStateChanged()
                     }

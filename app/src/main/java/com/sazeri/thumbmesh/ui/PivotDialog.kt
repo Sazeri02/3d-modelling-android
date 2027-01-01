@@ -1,5 +1,7 @@
 package com.sazeri.thumbmesh.ui
 
+import com.sazeri.thumbmesh.core.modelReadout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.sazeri.thumbmesh.R
 import com.sazeri.thumbmesh.core.modelValue
@@ -23,7 +25,8 @@ internal fun PivotDialog(
     preset: (PivotMode) -> Unit,
     custom: (List<Float>) -> Unit
 ) {
-    val fields = remember { summary.pivotCoordinates.map { mutableStateOf(it.toString()) } }
+    val locale = LocalContext.current.resources.configuration.locales[0]
+    val fields = remember { summary.pivotCoordinates.map { mutableStateOf(it.modelReadout(locale)) } }
     val values = fields.map { it.value.modelValue(Quantity.Length) ?: Float.NaN }
     AlertDialog(
         onDismissRequest = dismiss,
@@ -31,7 +34,7 @@ internal fun PivotDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 PivotMode.entries.filter { it != PivotMode.Cursor3D }.forEach { mode ->
-                    TextButton(onClick = { preset(mode) }) { Text(mode.label) }
+                    TextButton(onClick = { preset(mode) }) { Text(mode.localized(LocalContext.current)) }
                 }
                 Text(stringResource(R.string.world_point))
                 fields.forEachIndexed { i, field ->

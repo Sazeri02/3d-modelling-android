@@ -1,5 +1,9 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.sizeIn
+import com.sazeri.thumbmesh.ui.localized
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.sazeri.thumbmesh.R
 import androidx.compose.foundation.background
@@ -115,11 +119,13 @@ fun TopBar(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceElevated)
-                    .clickable(onClick = onCycleShading)
-                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clickable(role = Role.Button, onClick = onCycleShading)
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = shadingMode.label,
+                    text = shadingMode.localized(LocalContext.current),
                     color = StudioColors.AccentCyan,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
@@ -150,7 +156,7 @@ fun TopBar(
                     onClick = { menuOpen = false; showReport = true })
                 HorizontalDivider()
                 if (narrow) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.file_shading, shadingMode.label)) },
+                    DropdownMenuItem(text = { Text(stringResource(R.string.file_shading, shadingMode.localized(LocalContext.current))) },
                         onClick = { menuOpen = false; onCycleShading() })
                     DropdownMenuItem(text = { Text(stringResource(if (wireOverlay) R.string.hide_wire else R.string.show_wire)) },
                         onClick = { menuOpen = false; onToggleWire() })

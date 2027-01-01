@@ -143,22 +143,22 @@ fun EditorScreen(
 
     fun share(format: String) {
         if (modalOp != null) {
-            toast("Confirm or cancel the preview first")
+            toast(context.getString(R.string.finish_preview))
             return
         }
         val title = summary.name
-        toast("Preparing ${format.uppercase()}…")
+        toast(context.getString(R.string.preparing_export, format.uppercase()))
         scope.launch {
             val result = withContext(Dispatchers.IO) { repo.exportToFile(currentFileName, title, format) }
             if (result == null) {
-                toast("Export failed. Check visible geometry, modifiers and free space.")
+                toast(context.getString(R.string.export_failed))
                 return@launch
             }
             try {
                 repo.shareExportedFile(result)
-                toast("Choose where to save or send the file")
+                toast(context.getString(R.string.share_target))
             } catch (e: android.content.ActivityNotFoundException) {
-                toast("No compatible sharing app available")
+                toast(context.getString(R.string.share_unavailable))
             }
         }
     }
@@ -182,7 +182,7 @@ fun EditorScreen(
                 if (onUiDone != null) v.post { onUiDone() }
             }
         } else {
-            toast("Viewport is starting. Try again in a moment.")
+            toast(context.getString(R.string.viewport_starting))
         }
     }
 
@@ -221,10 +221,10 @@ fun EditorScreen(
             onUiDone = {
                 if (ok) {
                     modalOp = initial
-                    toast("Drag canvas or scrub pill, then ✓")
+                    toast(context.getString(R.string.scrub_hint))
                 } else {
                     toast(if (kind == ModalOpKind.Extrude) context.getString(R.string.extrude_unavailable)
-                        else "Select valid elements first")
+                        else context.getString(R.string.select_first))
                 }
             }
         ) {
@@ -243,7 +243,7 @@ fun EditorScreen(
             if (!NativeEngine.nativeUpdateModalOp(next.primary, next.secondary, next.intParam, next.flagParam, ax)) {
                 view.post {
                     if (modalOp == next) toast(if (next.kind == ModalOpKind.Extrude)
-                        context.getString(R.string.extrude_invalid) else "Invalid preview. Adjust the value or cancel.")
+                        context.getString(R.string.extrude_invalid) else context.getString(R.string.preview_adjust))
                 }
             }
         }
@@ -253,7 +253,7 @@ fun EditorScreen(
         val cur = modalOp ?: return
         modalOp = null
         var applied = false
-        runGL(onUiDone = { toast(if (applied) "${cur.kind.label} applied" else "Invalid preview. No changes applied.") }) {
+        runGL(onUiDone = { toast(if (applied) context.getString(R.string.operation_applied, cur.kind.localized(context)) else context.getString(R.string.preview_rejected)) }) {
             applied = NativeEngine.nativeCommitSession()
         }
     }
@@ -261,7 +261,7 @@ fun EditorScreen(
     fun cancelModalOp() {
         if (modalOp == null) return
         modalOp = null
-        runGL(onUiDone = { toast("Cancelled") }) {
+        runGL(onUiDone = { toast(context.getString(R.string.cancelled)) }) {
             NativeEngine.nativeCancelSession()
         }
     }
@@ -286,7 +286,7 @@ fun EditorScreen(
                 Lifecycle.Event.ON_PAUSE -> {
                     scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                         if (!withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { repo.saveCurrent(currentFileName) })
-                            toast("Save failed. Keep this document open.")
+                            toast(context.getString(R.string.keep_open))
                     }
                     glView?.onPause()
                 }
@@ -304,7 +304,7 @@ fun EditorScreen(
             delay(1500)
             if (withContext(Dispatchers.IO) { repo.saveCurrent(currentFileName) }) {
                 savedRevision = summary.revision
-            } else toast("Autosave failed. Save again before closing.")
+            } else toast(context.getString(R.string.autosave_failed))
         }
     }
 
@@ -350,20 +350,20 @@ fun EditorScreen(
         var msg = ""
         runGL(onUiDone = { if (msg.isNotEmpty()) toast(msg) }) {
             msg = when (id) {
-                "fill" -> if (NativeEngine.nativeFillSelection()) "Filled face" else "Select 3+ verts or edge loop"
-                "connect" -> if (NativeEngine.nativeConnectVertices()) "Connected vertices" else "Select 2 verts on a face"
-                "dissolve" -> if (NativeEngine.nativeDissolveEdges()) "Dissolved edges" else "Select interior edges"
-                "subdiv_cc" -> if (NativeEngine.nativeSubdivide(1, simple = false)) "Catmull-Clark subdivided" else "Empty mesh"
-                "subdiv_simple" -> if (NativeEngine.nativeSubdivide(1, simple = true)) "Simple subdivided" else "Empty mesh"
-                "quadrangulate" -> if (NativeEngine.nativeQuadrangulate(40f)) "Converted tris to quads" else "No coplanar tri pairs"
-                "triangulate" -> if (NativeEngine.nativeTriangulate()) "Triangulated" else "Already triangles"
-                "smooth" -> if (NativeEngine.nativeSmoothSelection(3, 0.45f)) "Smoothed selection" else "Nothing selected"
-                "flatten" -> if (NativeEngine.nativeFlattenSelection(axisLock.code)) "Flattened selection" else "Select 2+ elements"
-                "merge" -> if (NativeEngine.nativeMergeVertices(-1f)) "Merged vertices" else "Select 2+ vertices"
-                "symmetrize_x" -> if (NativeEngine.nativeSymmetrize(0)) "Symmetrized across X" else "Symmetrize failed"
-                "separate" -> if (NativeEngine.nativeSeparateSelection() != 0) "Separated to new object" else "Select subset of faces"
-                "dup_faces" -> if (NativeEngine.nativeDuplicateFaces()) "Duplicated faces" else "Select faces first"
-                "flip_normals" -> if (NativeEngine.nativeFlipNormals()) "Flipped normals" else "No faces"
+                "fill" -> if (NativeEngine.nativeFillSelection()) context.getString(R.string.face_filled) else context.getString(R.string.fill_selection)
+                "connect" -> if (NativeEngine.nativeConnectVertices()) context.getString(R.string.connected) else context.getString(R.string.connect_selection)
+                "dissolve" -> if (NativeEngine.nativeDissolveEdges()) context.getString(R.string.dissolved) else context.getString(R.string.interior_selection)
+                "subdiv_cc" -> if (NativeEngine.nativeSubdivide(1, simple = false)) context.getString(R.string.subdivided) else context.getString(R.string.empty_mesh)
+                "subdiv_simple" -> if (NativeEngine.nativeSubdivide(1, simple = true)) context.getString(R.string.subdivided_simple) else context.getString(R.string.empty_mesh)
+                "quadrangulate" -> if (NativeEngine.nativeQuadrangulate(40f)) context.getString(R.string.quads_created) else context.getString(R.string.no_pairs)
+                "triangulate" -> if (NativeEngine.nativeTriangulate()) context.getString(R.string.triangulated) else context.getString(R.string.already_triangles)
+                "smooth" -> if (NativeEngine.nativeSmoothSelection(3, 0.45f)) context.getString(R.string.smoothed) else context.getString(R.string.none_selected)
+                "flatten" -> if (NativeEngine.nativeFlattenSelection(axisLock.code)) context.getString(R.string.flattened) else context.getString(R.string.two_elements)
+                "merge" -> if (NativeEngine.nativeMergeVertices(-1f)) context.getString(R.string.merged) else context.getString(R.string.two_vertices)
+                "symmetrize_x" -> if (NativeEngine.nativeSymmetrize(0)) context.getString(R.string.symmetrized) else context.getString(R.string.symmetry_failed)
+                "separate" -> if (NativeEngine.nativeSeparateSelection() != 0) context.getString(R.string.separated) else context.getString(R.string.subset_required)
+                "dup_faces" -> if (NativeEngine.nativeDuplicateFaces()) context.getString(R.string.faces_duplicated) else context.getString(R.string.faces_required)
+                "flip_normals" -> if (NativeEngine.nativeFlipNormals()) context.getString(R.string.normals_flipped) else context.getString(R.string.no_faces)
                 "recalc_normals" -> context.getString(if (NativeEngine.nativeRecalculateNormals())
                     R.string.normals_updated else R.string.surface_no_change)
                 "repair" -> context.getString(when (NativeEngine.nativeRepairMesh()) {
@@ -372,24 +372,24 @@ fun EditorScreen(
                     0 -> R.string.surface_no_fixes
                     else -> R.string.surface_repaired
                 })
-                "crease_full" -> if (NativeEngine.nativeSetEdgeCrease(1f)) "Set crease 1.0" else "Select edges first"
-                "crease_half" -> if (NativeEngine.nativeSetEdgeCrease(0.5f)) "Set crease 0.5" else "Select edges first"
-                "crease_clear" -> if (NativeEngine.nativeSetEdgeCrease(0f)) "Cleared crease" else "Select edges first"
-                "sharp_on" -> if (NativeEngine.nativeSetEdgeSharp(true)) "Marked sharp edges" else "Select edges first"
-                "sharp_off" -> if (NativeEngine.nativeSetEdgeSharp(false)) "Cleared sharp edges" else "Select edges first"
-                "uv_box" -> if (NativeEngine.nativeProjectUVs(0, 1f)) "Box UVs projected" else "Failed"
-                "uv_planar" -> if (NativeEngine.nativeProjectUVs(1, 1f)) "Planar UVs projected" else "Failed"
-                "uv_cyl" -> if (NativeEngine.nativeProjectUVs(2, 1f)) "Cylindrical UVs projected" else "Failed"
-                "uv_sphere" -> if (NativeEngine.nativeProjectUVs(3, 1f)) "Spherical UVs projected" else "Failed"
-                "sel_all" -> { NativeEngine.nativeSelectAll(); "Selected all" }
-                "sel_clear" -> { NativeEngine.nativeClearSelection(); "Selection cleared" }
-                "sel_invert" -> { NativeEngine.nativeInvertSelection(); "Selection inverted" }
-                "sel_grow" -> if (NativeEngine.nativeGrowSelection()) "Grew selection" else "Max selection"
-                "sel_shrink" -> if (NativeEngine.nativeShrinkSelection()) "Shrank selection" else "Min selection"
-                "sel_coplanar" -> if (NativeEngine.nativeSelectCoplanar(12f)) "Selected coplanar" else "Select seed face"
-                "sel_boundary" -> if (NativeEngine.nativeSelectBoundary()) "Selected boundary edges" else "Mesh is closed"
-                "sel_sharp" -> if (NativeEngine.nativeSelectSharp(35f)) "Selected sharp edges" else "No sharp edges"
-                "sel_nonmanifold" -> if (NativeEngine.nativeSelectNonManifold()) "Selected non-manifold" else "No non-manifold edges selected"
+                "crease_full" -> if (NativeEngine.nativeSetEdgeCrease(1f)) context.getString(R.string.crease_full_done) else context.getString(R.string.edges_required)
+                "crease_half" -> if (NativeEngine.nativeSetEdgeCrease(0.5f)) context.getString(R.string.crease_half_done) else context.getString(R.string.edges_required)
+                "crease_clear" -> if (NativeEngine.nativeSetEdgeCrease(0f)) context.getString(R.string.crease_removed) else context.getString(R.string.edges_required)
+                "sharp_on" -> if (NativeEngine.nativeSetEdgeSharp(true)) context.getString(R.string.sharp_marked) else context.getString(R.string.edges_required)
+                "sharp_off" -> if (NativeEngine.nativeSetEdgeSharp(false)) context.getString(R.string.sharp_removed) else context.getString(R.string.edges_required)
+                "uv_box" -> if (NativeEngine.nativeProjectUVs(0, 1f)) context.getString(R.string.uv_box_done) else context.getString(R.string.operation_failed)
+                "uv_planar" -> if (NativeEngine.nativeProjectUVs(1, 1f)) context.getString(R.string.uv_planar_done) else context.getString(R.string.operation_failed)
+                "uv_cyl" -> if (NativeEngine.nativeProjectUVs(2, 1f)) context.getString(R.string.uv_cylinder_done) else context.getString(R.string.operation_failed)
+                "uv_sphere" -> if (NativeEngine.nativeProjectUVs(3, 1f)) context.getString(R.string.uv_sphere_done) else context.getString(R.string.operation_failed)
+                "sel_all" -> { NativeEngine.nativeSelectAll(); context.getString(R.string.selected_all) }
+                "sel_clear" -> { NativeEngine.nativeClearSelection(); context.getString(R.string.selected_none) }
+                "sel_invert" -> { NativeEngine.nativeInvertSelection(); context.getString(R.string.inverted) }
+                "sel_grow" -> if (NativeEngine.nativeGrowSelection()) context.getString(R.string.expanded) else context.getString(R.string.max_selection)
+                "sel_shrink" -> if (NativeEngine.nativeShrinkSelection()) context.getString(R.string.shrunk) else context.getString(R.string.min_selection)
+                "sel_coplanar" -> if (NativeEngine.nativeSelectCoplanar(12f)) context.getString(R.string.selected_plane) else context.getString(R.string.seed_required)
+                "sel_boundary" -> if (NativeEngine.nativeSelectBoundary()) context.getString(R.string.selected_boundary) else context.getString(R.string.closed_mesh)
+                "sel_sharp" -> if (NativeEngine.nativeSelectSharp(35f)) context.getString(R.string.selected_sharp) else context.getString(R.string.no_sharp)
+                "sel_nonmanifold" -> if (NativeEngine.nativeSelectNonManifold()) context.getString(R.string.selected_nonmanifold) else context.getString(R.string.no_nonmanifold)
                 else -> ""
             }
         }
@@ -410,21 +410,21 @@ fun EditorScreen(
         val valid = bisect || (number.isFinite() && number>0 &&
             (id!="bridge" || (number<=8 && number==number.toInt().toFloat())))
         androidx.compose.material3.AlertDialog(onDismissRequest = { parameterTool = null },
-            title = { Text(if (bisect) "Bisect at bounds center" else "Bridge") },
+            title = { Text(if (bisect) context.getString(R.string.bisect_title) else context.getString(R.string.bridge)) },
             text = {
                 if (bisect) Column {
                     androidx.compose.material3.TextButton(onClick = { side = (side+1)%3 }) {
-                        Text(listOf("Keep both sides","Keep positive side","Keep negative side")[side])
+                        Text(listOf(context.getString(R.string.keep_both),context.getString(R.string.keep_positive),context.getString(R.string.keep_negative))[side])
                     }
                     if (side!=0) androidx.compose.material3.TextButton(onClick = { cap = !cap }) {
-                        Text(if (cap) "Cap enabled" else "Cap disabled")
+                        Text(if (cap) context.getString(R.string.cap_on) else context.getString(R.string.cap_off))
                     }
                 } else androidx.compose.material3.OutlinedTextField(value = input, onValueChange = { input=it },
-                    singleLine = true, isError = !valid, label = { Text("Segments (1–8)") })
+                    singleLine = true, isError = !valid, label = { Text(context.getString(R.string.segment_range)) })
             },
             confirmButton = { androidx.compose.material3.TextButton(enabled=valid, onClick = {
                 parameterTool=null
-                checked("Edit applied", "Check selection and parameters") {
+                checked(context.getString(R.string.edit_done), context.getString(R.string.check_selection)) {
                     when (id) {
                         "bridge" -> NativeEngine.nativeBridgeEdges(number.toInt())
                         else -> NativeEngine.nativeBisect("xyz".indexOf(id.last()), side==1, side==2, cap && side!=0)
@@ -447,7 +447,7 @@ fun EditorScreen(
         runGL { NativeEngine.nativeSetPivotMode(mode.code) }
     }) { coords ->
         showPivot = false
-        checked("Pivot updated", "Cannot update pivot") { NativeEngine.nativeSetPivotPoint(coords[0], coords[1], coords[2]) }
+        checked(context.getString(R.string.pivot_done), context.getString(R.string.pivot_failed)) { NativeEngine.nativeSetPivotPoint(coords[0], coords[1], coords[2]) }
     }
     Box(modifier = Modifier.fillMaxSize().background(StudioColors.BgDeep)) {
         // Full-bleed OpenGL ES 3.2 Studio Viewport
@@ -525,7 +525,7 @@ fun EditorScreen(
                     cancelModalOp()
                     var undone = false
                     val lbl = summary.undoLabel
-                    runGL(onUiDone = { if (undone) toast(if (lbl.isNotBlank()) "Undo: $lbl" else "Undo") }) {
+                    runGL(onUiDone = { if (undone) toast(if (lbl.isNotBlank()) context.getString(R.string.undo_step, lbl.localizedHistory(context)) else context.getString(R.string.undo)) }) {
                         undone = NativeEngine.nativeUndo()
                     }
                 },
@@ -533,7 +533,7 @@ fun EditorScreen(
                     cancelModalOp()
                     var redone = false
                     val lbl = summary.redoLabel
-                    runGL(onUiDone = { if (redone) toast(if (lbl.isNotBlank()) "Redo: $lbl" else "Redo") }) {
+                    runGL(onUiDone = { if (redone) toast(if (lbl.isNotBlank()) context.getString(R.string.redo_step, lbl.localizedHistory(context)) else context.getString(R.string.redo)) }) {
                         redone = NativeEngine.nativeRedo()
                     }
                 },
@@ -558,12 +558,12 @@ fun EditorScreen(
                 onExportOBJ = { share("obj") },
                 onExportSTL = { share("stl") },
                 onImportModel = {
-                    if (modalOp != null) toast("Confirm or cancel the preview first") else onImportModel()
+                    if (modalOp != null) toast(context.getString(R.string.finish_preview)) else onImportModel()
                 },
                 onSave = {
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { repo.saveCurrent(currentFileName) }
-                        toast(if (ok) "Committed edits saved" else "Save failed")
+                        toast(if (ok) context.getString(R.string.saved_edits) else context.getString(R.string.save_failed))
                     }
                 }
             )
@@ -615,11 +615,11 @@ fun EditorScreen(
                         val next = snapSettings.copy(gridStep = nextStep)
                         snapSettings = next
                         runGL(refreshSummary = false) { NativeEngine.nativeSetSnapConfig(next.enabled, next.gridStep, next.angleStepDeg) }
-                        toast("Grid Snap: ${"%.2f".format(nextStep)} m")
+                        toast(context.getString(R.string.snap_step_value, nextStep))
                     },
                     onToggleOrtho = {
                         var isOrtho = false
-                        runGL(onUiDone = { toast(if (isOrtho) "Orthographic" else "Perspective") }) {
+                        runGL(onUiDone = { toast(if (isOrtho) context.getString(R.string.orthographic) else context.getString(R.string.perspective)) }) {
                             isOrtho = NativeEngine.nativeToggleOrtho()
                         }
                     },
@@ -657,12 +657,13 @@ fun EditorScreen(
         ) {
             // Live transform readout OR interactive modal operation HUD!
             val curModal = modalOp
-            if (!(compact && showViews) && (curModal != null || activeTool.isTransform)) {
+            val panelOpen = showOutliner || showMeshTools || showMaterials || editingModifier != null
+            if (!panelOpen && !(compact && showViews) && (curModal != null || activeTool.isTransform)) {
                 val pillValue = when {
                     curModal != null -> {
                         val unit = if (curModal.kind.unit.isNotEmpty()) " ${curModal.kind.unit}" else ""
                         remember(curModal.primary, unit, androidx.compose.ui.platform.LocalConfiguration.current.locales) {
-                            curModal.primary.modelReadout() + unit
+                            curModal.primary.modelReadout(context.resources.configuration.locales[0]) + unit
                         }
                     }
                     else -> liveValueText ?: when (activeTool) {
@@ -672,8 +673,8 @@ fun EditorScreen(
                     }
                 }
                 NumericPill(
-                    label = curModal?.kind?.label ?: activeTool.label + " " + when {
-                        axisLock != AxisLock.Free -> axisLock.label
+                    label = curModal?.kind?.localized(context) ?: activeTool.localized(context) + " " + when {
+                        axisLock != AxisLock.Free -> axisLock.localized(context)
                         activeTool == ToolMode.Rotate -> "Y"
                         activeTool == ToolMode.Move -> "X"
                         else -> "XYZ"
@@ -700,7 +701,7 @@ fun EditorScreen(
                             val toolCode = activeTool.code
                             val ax = axisLock.code
                             var applied = false
-                            runGL(onUiDone = { toast(if (applied) "Transform applied" else "Cannot apply to this selection") }) {
+                            runGL(onUiDone = { toast(if (applied) context.getString(R.string.transform_applied) else context.getString(R.string.cannot_apply)) }) {
                                 val dx = if (toolCode != 1 || ax in listOf(0,1,4,5)) exact else 0f
                                 val dy = if (ax in listOf(2,4,6)) exact else 0f
                                 val dz = if (ax in listOf(3,5,6)) exact else 0f
@@ -770,31 +771,31 @@ fun EditorScreen(
                     activeObjectId = summary.activeObjectId,
                     diagnostics = summary.diagnostics,
                     onSelect = { id -> runGL { NativeEngine.nativeSelectObject(id) } },
-                    onRename = { id, newName -> editOrReport("Check object lock and name") { NativeEngine.nativeRenameObject(id, newName) } },
-                    onToggleVisible = { o -> editOrReport("Cannot change object flags") { NativeEngine.nativeSetObjectFlags(o.id, !o.visible, o.locked) } },
-                    onToggleLocked = { o -> editOrReport("Cannot change object flags") { NativeEngine.nativeSetObjectFlags(o.id, o.visible, !o.locked) } },
-                    onDuplicate = { id -> checked("Duplicated", "Cannot duplicate") { NativeEngine.nativeDuplicateObject(id) != 0 } },
-                    onDelete = { id -> checked("Object deleted", "Check locks and child transforms") { NativeEngine.nativeDeleteObject(id) } },
+                    onRename = { id, newName -> editOrReport(context.getString(R.string.check_name)) { NativeEngine.nativeRenameObject(id, newName) } },
+                    onToggleVisible = { o -> editOrReport(context.getString(R.string.flags_error)) { NativeEngine.nativeSetObjectFlags(o.id, !o.visible, o.locked) } },
+                    onToggleLocked = { o -> editOrReport(context.getString(R.string.flags_error)) { NativeEngine.nativeSetObjectFlags(o.id, o.visible, !o.locked) } },
+                    onDuplicate = { id -> checked(context.getString(R.string.duplicated), context.getString(R.string.duplicate_error)) { NativeEngine.nativeDuplicateObject(id) != 0 } },
+                    onDelete = { id -> checked(context.getString(R.string.object_deleted), context.getString(R.string.child_locks)) { NativeEngine.nativeDeleteObject(id) } },
                     onMergePair = { pId, sId ->
-                        checked("Joined objects", "Check modifiers, locks and child transforms") { NativeEngine.nativeMergeObjects(pId, sId) }
+                        checked(context.getString(R.string.joined), context.getString(R.string.join_error)) { NativeEngine.nativeMergeObjects(pId, sId) }
                     },
                     onSetParent = { cId, pId ->
                         var ok = false
-                        runGL(onUiDone = { toast(if (!ok) "Cannot preserve transform. Check locks, shear and cycles." else if (pId == 0) "Unparented" else "Parented") }) {
+                        runGL(onUiDone = { toast(if (!ok) context.getString(R.string.parent_error) else if (pId == 0) context.getString(R.string.unparented) else context.getString(R.string.parented)) }) {
                             ok = NativeEngine.nativeSetParent(cId, pId)
                         }
                     },
                     onUpdateTransform = { id, px, py, pz, rx, ry, rz, sx, sy, sz ->
-                        checked("Transform updated", "Cannot edit transform") { NativeEngine.nativeSetObjectTransform(id, px, py, pz, rx, ry, rz, sx, sy, sz) }
+                        checked(context.getString(R.string.transform_updated), context.getString(R.string.transform_error)) { NativeEngine.nativeSetObjectTransform(id, px, py, pz, rx, ry, rz, sx, sy, sz) }
                     },
                     onSetSmoothShading = { smooth, angle ->
-                        editOrReport("Cannot update shading") { NativeEngine.nativeSetSmoothShading(smooth, angle) }
+                        editOrReport(context.getString(R.string.shading_error)) { NativeEngine.nativeSetSmoothShading(smooth, angle) }
                     },
                     onSetOrigin = { mode ->
-                        checked("Origin updated", "Cannot move origin. Check modifiers and locks.") { NativeEngine.nativeSetOrigin(mode) }
+                        checked(context.getString(R.string.origin_done), context.getString(R.string.origin_error)) { NativeEngine.nativeSetOrigin(mode) }
                     },
                     onFreezeTransforms = {
-                        checked("Transforms frozen", "Cannot freeze. Check modifiers, locks and child transforms.") { NativeEngine.nativeApplyTransforms() }
+                        checked(context.getString(R.string.frozen), context.getString(R.string.freeze_error)) { NativeEngine.nativeApplyTransforms() }
                     },
                     onRepairMesh = {
                         runMeshToolAction("repair")
@@ -806,21 +807,21 @@ fun EditorScreen(
             if (showMaterials) {
                 MaterialSheet(
                     materials = summary.materials,
-                    onAssignMaterial = { idx -> checked("Material assigned", "Select editable faces or an object") { NativeEngine.nativeAssignMaterial(idx) } },
+                    onAssignMaterial = { idx -> checked(context.getString(R.string.assigned), context.getString(R.string.material_required)) { NativeEngine.nativeAssignMaterial(idx) } },
                     onUpdateMaterial = { idx, r, g, b, met, rough ->
-                        editOrReport("Cannot update this material") { NativeEngine.nativeUpdateMaterial(idx, r, g, b, met, rough) }
+                        editOrReport(context.getString(R.string.update_material_error)) { NativeEngine.nativeUpdateMaterial(idx, r, g, b, met, rough) }
                     },
                     onAddMaterial = { name, r, g, b, met, rough ->
-                        editOrReport("Cannot add material") { NativeEngine.nativeAddMaterial(name, r, g, b, met, rough) >= 0 }
+                        editOrReport(context.getString(R.string.add_material_error)) { NativeEngine.nativeAddMaterial(name, r, g, b, met, rough) >= 0 }
                     },
                     onDeleteMaterial = { idx ->
-                        editOrReport("Cannot remove this material") { NativeEngine.nativeDeleteMaterial(idx) }
+                        editOrReport(context.getString(R.string.delete_material_error)) { NativeEngine.nativeDeleteMaterial(idx) }
                     },
                     onDismiss = { showMaterials = false }
                 )
             }
 
-            if (!(compact && (showViews || showOutliner || showMeshTools || showMaterials || editingModifier != null || modalOp != null))) BottomToolDock(
+            if (!panelOpen && !(compact && (showViews || modalOp != null))) BottomToolDock(
                 openViews = if (compact) ({ showViews = true }) else null,
                 selectMode = summary.selectMode,
                 selectAction = selectAction,
@@ -835,32 +836,32 @@ fun EditorScreen(
                 onCycleSelectAction = {
                     val next = selectAction.next()
                     selectAction = next
-                    toast("Select: ${next.label}")
+                    toast(context.getString(R.string.mode_action, next.localized(context)))
                 },
                 onToolSelected = { tool ->
                     cancelModalOp()
                     activeTool = tool
                     runGL(refreshSummary = false) { NativeEngine.nativeSetActiveTool(tool.code) }
-                    if (tool == ToolMode.BoxSelect) toast("Drag box to marquee-select")
+                    if (tool == ToolMode.BoxSelect) toast(context.getString(R.string.box_hint))
                 },
                 onCycleAxis = {
                     val next = axisLock.next()
                     axisLock = next
                     runGL(refreshSummary = false) { NativeEngine.nativeSetAxisGuide(next.code) }
-                    toast("Axis: ${next.label}")
+                    toast(context.getString(R.string.axis_action, next.localized(context)))
                 },
                 onCycleOrientation = {
                     val next = summary.orientation.next()
-                    runGL(onUiDone = { toast("Space: ${next.label}") }) {
+                    runGL(onUiDone = { toast(context.getString(R.string.orientation_action, next.localized(context))) }) {
                         NativeEngine.nativeSetOrientationMode(next.code)
                     }
                 },
                 onFrameActive = { runGL(refreshSummary = false) { NativeEngine.nativeFrameActive() } },
                 onFrameAll = { runGL(refreshSummary = false) { NativeEngine.nativeFrameAll() } },
-                pivot = summary.pivotMode.label,
+                pivot = summary.pivotMode.localized(context),
                 onPivot = { showPivot = true },
                 onShortcuts = { showShortcuts = true },
-                snapTarget = snapSettings.moveSnap.label,
+                snapTarget = snapSettings.moveSnap.localized(context),
                 cycleSnapTarget = {
                     val next = snapSettings.copy(enabled = true, moveSnap = snapSettings.moveSnap.next())
                     snapSettings = next
@@ -868,7 +869,7 @@ fun EditorScreen(
                         NativeEngine.nativeSetSnapConfig(true, next.gridStep, next.angleStepDeg)
                         NativeEngine.nativeSetMoveSnap(next.moveSnap.code)
                     }
-                    toast("Move snap · ${next.moveSnap.label}")
+                    toast(context.getString(R.string.snap_value, next.moveSnap.localized(context)))
                 },
                 onExtrude = { startModalOp(ModalOpKind.Extrude) },
                 onInset = { startModalOp(ModalOpKind.Inset) },
@@ -882,13 +883,13 @@ fun EditorScreen(
                 onDelete = {
                     cancelModalOp()
                     var ok = false
-                    runGL(onUiDone = { toast(if (ok) "Deleted" else "Nothing selected") }) {
+                    runGL(onUiDone = { toast(if (ok) context.getString(R.string.deleted) else context.getString(R.string.none_selected)) }) {
                         ok = NativeEngine.nativeDeleteSelection()
                     }
                 },
                 onAddPrimitive = { p ->
                     cancelModalOp()
-                    checked("Added ${p.label}", "Could not add object") { NativeEngine.nativeAddPrimitive(p.code) != 0 }
+                    checked(context.getString(R.string.primitive_added, p.localized(context)), context.getString(R.string.primitive_error)) { NativeEngine.nativeAddPrimitive(p.code) != 0 }
                 },
                 onOpenOutliner = {
                     val next = !showOutliner
@@ -931,16 +932,16 @@ fun EditorScreen(
                     "connect" -> runMeshToolAction("connect")
                     "smooth" -> runMeshToolAction("smooth")
                     "merge" -> runMeshToolAction("merge")
-                    "delete" -> checked("Deleted", "Nothing editable selected") { NativeEngine.nativeDeleteSelection() }
+                    "delete" -> checked(context.getString(R.string.deleted), context.getString(R.string.nothing_editable)) { NativeEngine.nativeDeleteSelection() }
                     "material" -> { closeAllSheets(); showMaterials = true }
                     "select_all" -> runMeshToolAction("sel_all")
                     "move" -> { activeTool = ToolMode.Move; runGL(refreshSummary = false) { NativeEngine.nativeSetActiveTool(1) } }
                     "rotate" -> { activeTool = ToolMode.Rotate; runGL(refreshSummary = false) { NativeEngine.nativeSetActiveTool(2) } }
                     "scale" -> { activeTool = ToolMode.Scale; runGL(refreshSummary = false) { NativeEngine.nativeSetActiveTool(3) } }
-                    "duplicate" -> checked("Duplicated", "Cannot duplicate") { NativeEngine.nativeDuplicateObject(summary.activeObjectId) != 0 }
+                    "duplicate" -> checked(context.getString(R.string.duplicated), context.getString(R.string.duplicate_error)) { NativeEngine.nativeDuplicateObject(summary.activeObjectId) != 0 }
                     "mirror" -> {
                         var id = 0
-                        runGL(onUiDone = { if (id != 0) { closeAllSheets(); editingModifierId = id; toast("Added Mirror") } }) {
+                        runGL(onUiDone = { if (id != 0) { closeAllSheets(); editingModifierId = id; toast(context.getString(R.string.mirror_added)) } }) {
                             id = NativeEngine.nativeAddModifier(ModifierType.Mirror.code)
                         }
                     }

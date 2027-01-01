@@ -109,7 +109,7 @@ fun AxisRulerHud(
                         .clip(RoundedCornerShape(6.dp))
                         .semantics { contentDescription = fullName }
                         .clickable(role = Role.Button) { onViewPreset(preset) }
-                        .defaultMinSize(minWidth = 48.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .padding(horizontal = 5.dp, vertical = 13.dp)
                 )
             }
@@ -123,7 +123,7 @@ fun AxisRulerHud(
                     .clip(RoundedCornerShape(6.dp))
                     .background(StudioColors.SurfaceElevated)
                     .clickable(role = Role.Button, onClickLabel = stringResource(R.string.toggle_projection), onClick = onToggleOrtho)
-                    .defaultMinSize(minWidth = 48.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .padding(horizontal = 6.dp, vertical = 13.dp)
             )
         }
@@ -151,17 +151,17 @@ fun AxisRulerHud(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.semantics { toggleableState = ToggleableState(snapSettings.enabled) }
                         .clickable(role = Role.Switch, onClickLabel = stringResource(R.string.snap_toggle), onClick = onToggleSnap)
-                        .defaultMinSize(minWidth = 48.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .padding(vertical = 13.dp)
                 )
                 if (snapSettings.enabled) {
                     Text(
-                        text = "${"%.2f".format(snapSettings.gridStep)}m",
+                        text = stringResource(R.string.grid_distance, snapSettings.gridStep),
                         color = StudioColors.TextPrimary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.snap_step), onClick = onCycleSnapStep)
-                            .defaultMinSize(minWidth = 48.dp)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .padding(vertical = 13.dp)
                     )
                 }
@@ -188,7 +188,7 @@ fun AxisRulerHud(
                         )
                 )
                 Text(
-                    text = "$totalTriangles△ · $totalVertices v · $selectedCount sel",
+                    text = stringResource(R.string.viewport_counts, totalTriangles, totalVertices, selectedCount),
                     color = StudioColors.TextMuted,
                     fontSize = 10.sp
                 )

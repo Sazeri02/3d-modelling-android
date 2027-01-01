@@ -1,5 +1,6 @@
 package com.sazeri.thumbmesh.core
 
+import com.sazeri.thumbmesh.R
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -113,7 +114,7 @@ class ProjectRepository(private val context: Context) {
         val previous = File(backup, projectFile(fileName).name)
         val title = meta(previous)?.title ?: return null
         val dest = projectFile(createNewFileName(title))
-        if (NativeEngine.nativeCopyDocument(previous.path, dest.path, "$title Recovered") &&
+        if (NativeEngine.nativeCopyDocument(previous.path, dest.path, context.getString(R.string.recovered_title, title)) &&
             loadProject(dest.name)) dest.name else null
     }
 
@@ -132,7 +133,7 @@ class ProjectRepository(private val context: Context) {
 
     fun duplicateProject(fileName: String): ProjectMeta? = synchronized(documents) {
         val src = projectFile(fileName)
-        val title = (meta(src)?.title ?: return null) + " Copy"
+        val title = context.getString(R.string.copy_title, meta(src)?.title ?: return null)
         val dst = projectFile(createNewFileName(title))
         if (NativeEngine.nativeCopyDocument(src.path, dst.path, title)) meta(dst) else null
     }
@@ -267,7 +268,7 @@ class ProjectRepository(private val context: Context) {
                     putExtra(Intent.EXTRA_SUBJECT, "$safe.obj + $safe.mtl")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                context.startActivity(Intent.createChooser(intent, "Export OBJ + MTL").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(Intent.createChooser(intent, context.getString(R.string.export_obj)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return
             }
         }
@@ -284,7 +285,7 @@ class ProjectRepository(private val context: Context) {
             putExtra(Intent.EXTRA_SUBJECT, "$safe.$ext")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Export ${ext.uppercase()}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(Intent.createChooser(intent, context.getString(R.string.export_type, ext.uppercase())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     companion object {

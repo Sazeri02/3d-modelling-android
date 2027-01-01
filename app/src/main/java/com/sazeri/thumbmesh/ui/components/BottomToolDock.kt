@@ -1,5 +1,7 @@
 package com.sazeri.thumbmesh.ui.components
 
+import com.sazeri.thumbmesh.ui.localized
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.sazeri.thumbmesh.R
 import androidx.compose.ui.semantics.semantics
@@ -93,9 +95,9 @@ fun BottomToolDock(
     onOpenMaterials: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val modeAction = stringResource(R.string.mode_action, selectAction.name)
-    val axisAction = stringResource(R.string.axis_action, axisLock.label)
-    val orientationAction = stringResource(R.string.orientation_action, orientation.label)
+    val modeAction = stringResource(R.string.mode_action, selectAction.localized(LocalContext.current))
+    val axisAction = stringResource(R.string.axis_action, axisLock.localized(LocalContext.current))
+    val orientationAction = stringResource(R.string.orientation_action, orientation.localized(LocalContext.current))
     var addOpen by remember { mutableStateOf(false) }
 
     Column(
@@ -181,7 +183,7 @@ fun BottomToolDock(
                     .padding(horizontal = 8.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(selectAction.label, color = actColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(if (selectAction == SelectAction.Replace) "1×" else selectAction.localized(LocalContext.current), color = actColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
 
             val axisColor = when (axisLock) {
@@ -201,7 +203,7 @@ fun BottomToolDock(
                     .padding(horizontal = 9.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(axisLock.label, color = axisColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(axisLock.localized(LocalContext.current), color = axisColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
 
             Box(
@@ -214,7 +216,7 @@ fun BottomToolDock(
                     .padding(horizontal = 7.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(orientation.label.take(3), color = StudioColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(orientation.localized(LocalContext.current), color = StudioColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
 
             Box(
@@ -260,7 +262,7 @@ fun BottomToolDock(
                 DockButton(stringResource(R.string.add), Icons.Rounded.AddBox, false, StudioColors.AccentGreen) { addOpen = true }
                 DropdownMenu(expanded = addOpen, onDismissRequest = { addOpen = false }) {
                     PrimitiveType.entries.forEach { p ->
-                        DropdownMenuItem(text = { Text(p.label) }, onClick = { addOpen = false; onAddPrimitive(p) })
+                        DropdownMenuItem(text = { Text(p.localized(LocalContext.current)) }, onClick = { addOpen = false; onAddPrimitive(p) })
                     }
                 }
             }

@@ -1,5 +1,17 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.platform.LocalContext
+import com.sazeri.thumbmesh.core.modelReadout
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import com.sazeri.thumbmesh.R
 import com.sazeri.thumbmesh.core.numberFromReadout
@@ -60,9 +72,8 @@ fun NumericPill(
     val currentScrub by androidx.compose.runtime.rememberUpdatedState(onScrubDelta)
     val currentStart by androidx.compose.runtime.rememberUpdatedState(onScrubStart)
     var showDialog by remember { mutableStateOf(false) }
-    var textInput by remember(valueText) {
-        mutableStateOf(valueText.numberFromReadout().ifBlank { "0.5" })
-    }
+    val locale = LocalContext.current.resources.configuration.locales[0]
+    var textInput by remember { mutableStateOf("") }
 
     Column(
         modifier = modifier,
@@ -76,44 +87,45 @@ fun NumericPill(
                     .clip(RoundedCornerShape(16.dp))
                     .background(StudioColors.SurfaceGlass)
                     .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(16.dp))
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (modalOp.kind) {
                     ModalOpKind.Extrude -> {
-                        listOf("Region" to 0, "Indiv" to 1, "Normals" to 2).forEach { (lbl, code) ->
+                        listOf(stringResource(R.string.region) to 0, stringResource(R.string.individual) to 1, stringResource(R.string.normals) to 2).forEach { (lbl, code) ->
                             val sel = modalOp.intParam == code
                             MiniPill(lbl, sel) { onUpdateModalParam(modalOp.copy(intParam = code)) }
                         }
                     }
                     ModalOpKind.Inset -> {
-                        MiniPill(if (modalOp.flagParam) "Individual" else "Region", modalOp.flagParam) {
+                        MiniPill(if (modalOp.flagParam) stringResource(R.string.individual) else stringResource(R.string.region), modalOp.flagParam) {
                             onUpdateModalParam(modalOp.copy(flagParam = !modalOp.flagParam))
                         }
-                        MiniPill("Depth −", false) {
+                        StepButton(R.string.depth, false, modalOp.secondary > -1f) {
                             onUpdateModalParam(modalOp.copy(secondary = (modalOp.secondary - 0.05f).coerceIn(-1f, 1f)))
                         }
-                        Text("${"%.2f".format(modalOp.secondary)}", color = StudioColors.TextMuted, fontSize = 10.sp)
-                        MiniPill("+", false) {
+                        Text(stringResource(R.string.depth) + " " + "%.2f".format(locale, modalOp.secondary), color = StudioColors.TextMuted, fontSize = 10.sp)
+                        StepButton(R.string.depth, true, modalOp.secondary < 1f) {
                             onUpdateModalParam(modalOp.copy(secondary = (modalOp.secondary + 0.05f).coerceIn(-1f, 1f)))
                         }
                     }
                     ModalOpKind.Bevel -> {
-                        Text("Seg:", color = StudioColors.TextMuted, fontSize = 10.sp)
-                        MiniPill("−", false) {
+                        Text(stringResource(R.string.segments), color = StudioColors.TextMuted, fontSize = 10.sp)
+                        StepButton(R.string.segments, false, modalOp.intParam > 1) {
                             onUpdateModalParam(modalOp.copy(intParam = (modalOp.intParam - 1).coerceAtLeast(1)))
                         }
-                        Text("${modalOp.intParam}", color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        MiniPill("+", false) {
+                        Text("%d".format(locale, modalOp.intParam), color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        StepButton(R.string.segments, true, modalOp.intParam < 6) {
                             onUpdateModalParam(modalOp.copy(intParam = (modalOp.intParam + 1).coerceAtMost(6)))
                         }
                         val profLabel = when {
-                            modalOp.secondary < 0.35f -> "Concave"
-                            modalOp.secondary > 0.70f -> "Sharp"
-                            else -> "Round"
+                            modalOp.secondary < 0.35f -> stringResource(R.string.concave)
+                            modalOp.secondary > 0.70f -> stringResource(R.string.sharp)
+                            else -> stringResource(R.string.round)
                         }
-                        MiniPill(profLabel, true) {
+                        MiniPill(profLabel, null) {
                             val nextP = when {
                                 modalOp.secondary < 0.35f -> 0.5f
                                 modalOp.secondary > 0.70f -> 0.15f
@@ -123,23 +135,23 @@ fun NumericPill(
                         }
                     }
                     ModalOpKind.LoopCut -> {
-                        Text("Cuts:", color = StudioColors.TextMuted, fontSize = 10.sp)
-                        MiniPill("−", false) {
+                        Text(stringResource(R.string.cuts), color = StudioColors.TextMuted, fontSize = 10.sp)
+                        StepButton(R.string.cuts, false, modalOp.intParam > 1) {
                             onUpdateModalParam(modalOp.copy(intParam = (modalOp.intParam - 1).coerceAtLeast(1)))
                         }
-                        Text("${modalOp.intParam}", color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        MiniPill("+", false) {
+                        Text("%d".format(locale, modalOp.intParam), color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        StepButton(R.string.cuts, true, modalOp.intParam < 8) {
                             onUpdateModalParam(modalOp.copy(intParam = (modalOp.intParam + 1).coerceAtMost(8)))
                         }
-                        MiniPill("Center", false) {
+                        MiniPill(stringResource(R.string.center), null) {
                             onUpdateModalParam(modalOp.copy(primary = 0.5f))
                         }
                     }
                     ModalOpKind.Poke -> {
-                        MiniPill("Flat", modalOp.primary == 0f) {
+                        MiniPill(stringResource(R.string.flat), modalOp.primary == 0f) {
                             onUpdateModalParam(modalOp.copy(primary = 0f))
                         }
-                        MiniPill("Spike", modalOp.primary > 0.1f) {
+                        MiniPill(stringResource(R.string.spike), modalOp.primary > 0.1f) {
                             onUpdateModalParam(modalOp.copy(primary = 0.35f))
                         }
                     }
@@ -153,21 +165,25 @@ fun NumericPill(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (modalOp != null && onCancelModal != null) {
+                val action = stringResource(R.string.cancel)
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(StudioColors.SurfaceElevated)
                         .border(1.dp, StudioColors.AccentRed.copy(alpha = 0.7f), CircleShape)
-                        .clickable(onClick = onCancelModal),
+                        .semantics { contentDescription = action }
+                        .clickable(role = Role.Button, onClick = onCancelModal),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cancel), tint = StudioColors.AccentRed, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = null, tint = StudioColors.AccentRed, modifier = Modifier.size(18.dp))
                 }
             }
 
+            val readout = "$label · $valueText"
             Row(
                 modifier = Modifier
+                    .weight(1f, fill = false)
                     .clip(RoundedCornerShape(24.dp))
                     .background(StudioColors.SurfaceGlass)
                     .border(1.5.dp, StudioColors.AccentCyan, RoundedCornerShape(24.dp))
@@ -179,26 +195,37 @@ fun NumericPill(
                             currentScrub(total)
                         }
                     }
-                    .clickable { showDialog = true }
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                    .clickable(role = Role.Button, onClickLabel = stringResource(R.string.exact_value, label)) {
+                        // A cancelled draft must not replace the current value on the next open.
+                        textInput = modalOp?.primary?.modelReadout(locale)
+                            ?: valueText.numberFromReadout().toFloatOrNull()?.modelReadout(locale).orEmpty()
+                        showDialog = true
+                    }
+                    .clearAndSetSemantics { contentDescription = readout }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(label, color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                Text(valueText, color = StudioColors.AccentCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text("⇄", color = StudioColors.TextMuted.copy(alpha = 0.7f), fontSize = 12.sp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(label, color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(valueText, color = StudioColors.AccentCyan, fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                }
             }
 
             if (modalOp != null && onConfirmModal != null) {
+                val action = stringResource(R.string.confirm)
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(StudioColors.AccentCyan)
-                        .clickable(onClick = onConfirmModal),
+                        .semantics { contentDescription = action }
+                        .clickable(role = Role.Button, onClick = onConfirmModal),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.confirm), tint = StudioColors.BgDeep, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = StudioColors.BgDeep, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -207,6 +234,7 @@ fun NumericPill(
     if (showDialog) {
         val number = textInput.modelValue(quantity)?.takeIf { value ->
             value.isFinite() && when (modalOp?.kind) {
+                ModalOpKind.Extrude -> value != 0f
                 ModalOpKind.Inset -> value in 0.02f..0.9f
                 ModalOpKind.LoopCut -> value in 0.05f..0.95f
                 ModalOpKind.Bevel -> value in 0.00001f..0.45f
@@ -228,8 +256,8 @@ fun NumericPill(
                             if (number == null) com.sazeri.thumbmesh.R.string.invalid_value else com.sazeri.thumbmesh.R.string.value)) },
                         supportingText = {
                             Text(when (quantity) {
-                                Quantity.Length -> "m · cm · mm"
-                                Quantity.Angle -> "° · deg · rad"
+                                Quantity.Length -> stringResource(R.string.units_length)
+                                Quantity.Angle -> stringResource(R.string.units_angle)
                                 Quantity.Ratio -> "× · %"
                                 Quantity.Scalar -> ""
                             })
@@ -251,16 +279,33 @@ fun NumericPill(
 }
 
 @Composable
-private fun MiniPill(text: String, active: Boolean, onClick: () -> Unit) {
+private fun StepButton(parameter: Int, increase: Boolean, enabled: Boolean, click: () -> Unit) {
+    val name = stringResource(parameter)
+    val action = stringResource(if (increase) R.string.increase_param else R.string.decrease_param, name)
+    Box(
+        modifier = Modifier.size(48.dp)
+            .clickable(role = Role.Button, enabled = enabled, onClick = click)
+            .clearAndSetSemantics { contentDescription = action },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(if (increase) "+" else "−", color = if (enabled) StudioColors.AccentCyan else StudioColors.TextMuted)
+    }
+}
+
+@Composable
+private fun MiniPill(text: String, active: Boolean?, onClick: () -> Unit) {
     Text(
         text = text,
-        color = if (active) StudioColors.BgDeep else StudioColors.TextPrimary,
+        textAlign = TextAlign.Center,
+        color = if (active == true) StudioColors.BgDeep else StudioColors.TextPrimary,
         fontSize = 10.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (active) StudioColors.AccentCyan else StudioColors.SurfaceElevated)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .background(if (active == true) StudioColors.AccentCyan else StudioColors.SurfaceElevated)
+            .semantics { if (active != null) selected = active }
+            .clickable(role = Role.Button, onClick = onClick)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .padding(horizontal = 8.dp, vertical = 14.dp)
     )
 }

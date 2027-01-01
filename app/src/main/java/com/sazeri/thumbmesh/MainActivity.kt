@@ -1,5 +1,6 @@
 package com.sazeri.thumbmesh
 
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -66,7 +67,7 @@ class MainActivity : ComponentActivity() {
                     current = name
                     requestedFile = name
                     summary = withContext(Dispatchers.Default) { NativeEngine.getSummary() }
-                    if (summary.historyDiscarded) problem = "The undo history did not match this project. A new history was started."
+                    if (summary.historyDiscarded) problem = context.getString(R.string.history_reset)
                 }
 
                 fun transition(action: suspend () -> Unit) {
@@ -77,7 +78,7 @@ class MainActivity : ComponentActivity() {
                         try {
                             action()
                         } catch (e: java.io.IOException) {
-                            problem = "Storage unavailable. Check free space and try again."
+                            problem = context.getString(R.string.storage_unavailable)
                         } finally {
                             busy = false
                         }
@@ -90,7 +91,7 @@ class MainActivity : ComponentActivity() {
                         inGallery = false
                     } else {
                         recovery = name
-                        problem = "Could not open this project. Its files have been preserved. Try recovering a previous save as a new copy."
+                        problem = context.getString(R.string.open_failed)
                         inGallery = true
                     }
                 }
@@ -103,13 +104,13 @@ class MainActivity : ComponentActivity() {
                     backupSource = null
                     if (uri != null && source != null) transition {
                         if (!withContext(Dispatchers.IO) { repo.writeBackup(source, uri) })
-                            problem = "Backup failed. The local project is unchanged."
+                            problem = context.getString(R.string.backup_failed)
                     }
                 }
                 val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) transition {
                         if (withContext(Dispatchers.IO) { repo.restoreBackup(uri) } == null)
-                            problem = "This file could not be restored. Choose a ThumbMesh project."
+                            problem = context.getString(R.string.restore_failed)
                         refreshGallery()
                     }
                 }
@@ -121,15 +122,15 @@ class MainActivity : ComponentActivity() {
                         if (withContext(Dispatchers.IO) { repo.importSelection(target, uris) }) {
                             bind(target)
                             inGallery = false
-                            if (!withContext(Dispatchers.IO) { repo.saveCurrent(target) }) problem = "Import succeeded but saving failed."
-                        } else problem = "Import failed. Select one supported model and its companion files together. The project is unchanged."
+                            if (!withContext(Dispatchers.IO) { repo.saveCurrent(target) }) problem = context.getString(R.string.import_save_failed)
+                        } else problem = context.getString(R.string.import_failed)
                     }
                 }
 
                 fun pickModel() {
                     importTarget = current
                     if (current != null) importLauncher.launch(arrayOf("*/*"))
-                    else problem = "Open or create a project before appending a model."
+                    else problem = context.getString(R.string.append_needs_project)
                 }
 
                 LaunchedEffect(Unit) {
@@ -144,9 +145,9 @@ class MainActivity : ComponentActivity() {
                         open(name)
                         if (restoreGallery) inGallery = true
                     } else {
-                        val created = withContext(Dispatchers.IO) { repo.createProject("Hero Prop", 0) }
+                        val created = withContext(Dispatchers.IO) { repo.createProject(context.getString(R.string.hero_prop), 0) }
                         if (created == null) {
-                            problem = "Could not create a project. Check available storage."
+                            problem = context.getString(R.string.create_failed)
                             inGallery = true
                         } else bind(created)
                     }
@@ -163,19 +164,19 @@ class MainActivity : ComponentActivity() {
                         hasActive = active != null,
                         onBackup = { project ->
                             backupSource = project.fileName
-                            val title = ProjectRepository.sanitizeFileName(project.title).ifBlank { "Project" }
+                            val title = ProjectRepository.sanitizeFileName(project.title).ifBlank { context.getString(R.string.project_fallback) }
                             backupPicker.launch("$title.tmesh")
                         },
                         onRestoreBackup = { restorePicker.launch(arrayOf("*/*")) },
                         onRestore = { transition {
-                            if (!withContext(Dispatchers.IO) { repo.restoreLastDeleted() }) problem = "No project could be restored."
+                            if (!withContext(Dispatchers.IO) { repo.restoreLastDeleted() }) problem = context.getString(R.string.restore_none)
                             refreshGallery()
                         } },
                         onCreateNew = { title, templateId -> transition {
                             val created = withContext(Dispatchers.IO) { repo.createProject(title, templateId) }
                             if (created == null) {
                                 current = null
-                                problem = "Creation failed. Your previous project is still in the gallery."
+                                problem = context.getString(R.string.new_failed)
                             } else {
                                 bind(created)
                                 inGallery = false
@@ -184,17 +185,17 @@ class MainActivity : ComponentActivity() {
                         onOpenProject = { transition { open(it.fileName) } },
                         onRenameProject = { meta, title -> transition {
                             if (withContext(Dispatchers.IO) { repo.renameProject(meta.fileName, title) } == null) {
-                                problem = "Rename failed."
+                                problem = context.getString(R.string.rename_failed)
                             } else if (active == meta.fileName) bind(active)
                             refreshGallery()
                         } },
                         onDuplicateProject = { meta -> transition {
-                            if (withContext(Dispatchers.IO) { repo.duplicateProject(meta.fileName) } == null) problem = "Copy failed."
+                            if (withContext(Dispatchers.IO) { repo.duplicateProject(meta.fileName) } == null) problem = context.getString(R.string.copy_failed)
                             refreshGallery()
                         } },
                         onDeleteProject = { meta -> transition {
                             if (!withContext(Dispatchers.IO) { repo.deleteProject(meta.fileName) }) {
-                                problem = "Could not move project to trash."
+                                problem = context.getString(R.string.trash_failed)
                             } else if (active == meta.fileName) {
                                 current = null
                                 requestedFile = null
@@ -215,7 +216,7 @@ class MainActivity : ComponentActivity() {
                                 if (withContext(Dispatchers.IO) { repo.saveCurrent(active) }) {
                                     refreshGallery()
                                     inGallery = true
-                                } else problem = "Could not save. Your project remains open."
+                                } else problem = context.getString(R.string.save_open)
                             }
                         },
                         onImportModel = ::pickModel
@@ -227,15 +228,15 @@ class MainActivity : ComponentActivity() {
                     fun close() { recovery = null; problem = null }
                     AlertDialog(
                         onDismissRequest = ::close,
-                        title = { Text("Project storage") },
+                        title = { Text(context.getString(R.string.storage_title)) },
                         text = { Text(message) },
-                        confirmButton = { TextButton(onClick = ::close) { Text("Close") } },
+                        confirmButton = { TextButton(onClick = ::close) { Text(context.getString(R.string.close)) } },
                         dismissButton = {
                             if (failed != null) TextButton(onClick = {
                                 close()
                                 transition {
                                     val copy = withContext(Dispatchers.IO) { repo.recover(failed) }
-                                    if (copy == null) problem = "No readable prior save was found."
+                                    if (copy == null) problem = context.getString(R.string.restore_prior_failed)
                                     else { bind(copy); inGallery = false }
                                 }
                             }) { Text(androidx.compose.ui.res.stringResource(R.string.save_as_copy)) }

@@ -25,13 +25,15 @@ fun String.modelValue(quantity: Quantity = Quantity.Scalar): Float? {
         "m", "م" -> if (quantity == Quantity.Length) 1.0 else return null
         "cm", "سم" -> if (quantity == Quantity.Length) 0.01 else return null
         "mm", "مم" -> if (quantity == Quantity.Length) 0.001 else return null
-        "°", "deg" -> if (quantity == Quantity.Angle) 1.0 else return null
-        "rad" -> if (quantity == Quantity.Angle) 180.0 / Math.PI else return null
+        "°", "deg", "درجة", "درجات" -> if (quantity == Quantity.Angle) 1.0 else return null
+        "rad", "راديان" -> if (quantity == Quantity.Angle) 180.0 / Math.PI else return null
         "%", "٪" -> if (quantity == Quantity.Ratio) 0.01 else return null
         "×", "x" -> if (quantity == Quantity.Ratio) 1.0 else return null
         else -> return null
     }
     val value = number.value.toDoubleOrNull() ?: return null
+    // Double parsing can already have rounded a tiny, nonzero mantissa to zero.
+    if (value == 0.0 && number.value.takeWhile { it != 'e' && it != 'E' }.any { it in '1'..'9' }) return null
     return (value * factor).toFloat().takeIf { it.isFinite() && (it != 0f || value == 0.0) }
 }
 
