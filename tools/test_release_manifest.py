@@ -1,5 +1,6 @@
 """Check the release verifier against mismatched artifacts without altering the real files."""
 from pathlib import Path
+import json
 import shutil
 import tempfile
 import zipfile
@@ -32,3 +33,8 @@ with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(wrong, "w") as mixed:
         mixed.writestr(f"base/lib/{ABIS[0]}/{LIB}", b"other build")
     require_refusal(wrong, symbols, "APK and bundle disagree")
+
+entries = json.loads((outputs.parent / "reports/runtime.cdx.json").read_text())["components"]
+if len({json.dumps(item, sort_keys=True) for item in entries}) != len(entries):
+    raise ValueError("CycloneDX components must be unique")
+print("Unique inventory entries", len(entries))

@@ -60,11 +60,20 @@ def write_manifest(root, sdk, apk, aab, badging):
     if not rows:
         raise ValueError("Missing runtime components")
     components = []
+    # Gradle can return the same runtime artifact through multiple variants.
+    # Retain the raw inventory for comparison. CycloneDX requires unique entries.
+    by_coordinate = {}
     for row in rows:
         group, name, ver = row["module"].split(":")
+        package = f"pkg:maven/{group}/{name}@{ver}?type={Path(row['artifact']).suffix[1:]}"
+        if package in by_coordinate:
+            if by_coordinate[package] != row["sha256"]:
+                raise ValueError(f"Conflicting runtime hashes for {package}")
+            continue
+        by_coordinate[package] = row["sha256"]
         components.append({
             "type": "library", "group": group, "name": name, "version": ver,
-            "purl": f"pkg:maven/{group}/{name}@{ver}?type={Path(row['artifact']).suffix[1:]}",
+            "purl": package,
             "hashes": [{"alg": "SHA-256", "content": row["sha256"]}],
         })
     record = (root / 'engine/third_party/manifold/README.md').read_text()
