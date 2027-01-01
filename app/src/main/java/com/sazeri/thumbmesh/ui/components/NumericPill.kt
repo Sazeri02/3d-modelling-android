@@ -6,11 +6,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,37 +34,162 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sazeri.thumbmesh.core.ModalOpKind
+import com.sazeri.thumbmesh.core.ModalOpState
 import com.sazeri.thumbmesh.ui.theme.StudioColors
 
 @Composable
 fun NumericPill(
     label: String,
     valueText: String,
+    modalOp: ModalOpState? = null,
     onScrubDelta: (Float) -> Unit,
     onCommitExact: (Float) -> Unit,
+    onUpdateModalParam: ((ModalOpState) -> Unit)? = null,
+    onConfirmModal: (() -> Unit)? = null,
+    onCancelModal: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showDialog by remember { mutableStateOf(false) }
-    var textInput by remember { mutableStateOf("0.5") }
+    var textInput by remember(valueText) {
+        mutableStateOf(valueText.replace(Regex("[^0-9.-]"), "").ifBlank { "0.5" })
+    }
 
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(StudioColors.SurfaceGlass)
-            .border(1.5.dp, StudioColors.AccentCyan, RoundedCornerShape(24.dp))
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures { _, dragAmount ->
-                    onScrubDelta(dragAmount)
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        // Secondary modal controls (Extrude mode, Inset Individual/Depth, Bevel Segments/Profile, Loop Cut Count)
+        if (modalOp != null && onUpdateModalParam != null) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(StudioColors.SurfaceGlass)
+                    .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                when (modalOp.kind) {
+                    ModalOpKind.Extrude -> {
+                        listOf("Region" to 0, "Indiv" to 1, "Normals" to 2).forEach { (lbl, code) ->
+                            val sel = modalOp.intParam == code
+                            MiniPill(lbl, sel) { onUpdateModalParam(modalOp.copy(intParam = code)) }
+                        }
+                    }
+                    ModalOpKind.Inset -> {
+                        MiniPill(if (modalOp.flagParam) "Individual" else "Region", modalOp.flagParam) {
+                            onUpdateModalParam(modalOp.copy(flagParam = !modalOp.flagParam))
+                        }
+                        MiniPill("Depth −", false) {
+                            onUpdateModalParam(modalOp.copy(secondary = (modalOp.secondary - 0.05f).coerceIn(-1f, 1f)))
+                        }
+                        Text("${"%.2f".format(modalOp.secondary)}", color = StudioColors.TextMuted, fontSize = 10.sp)
+                        MiniPill("+", false) {
+                            onUpdateModalParam(modalOp.copy(secondary = (modalOp.secondary + 0.05f).coerceIn(-1f, 1f)))
+                        }
+                    }
+                    ModalOpKind.Bevel -> {
+                        Text("Seg:", color = StudioColors.TextMuted, fontSize = 10.sp)
+                        MiniPill("−", false) {
+                            onUpdateModalParam(modalOp.copy(intParam = (modalOp.intParam - 1).coerceAtLeast(1)))
+                        }
+                        Text("${modalOp.intParam}", color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        MiniPill("+", false) {
+                            onUpdateModalParam(modalOp.copy(intParam = (modalOp.intParam + 1).coerceAtMost(6)))
+                        }
+                        val profLabel = when {
+                            modalOp.secondary < 0.35f -> "Concave"
+                            modalOp.secondary > 0.70f -> "Sharp"
+                            else -> "Round"
+                        }
+                        MiniPill(profLabel, true) {
+                            val nextP = when {
+                                modalOp.secondary < 0.35f -> 0.5f
+                                modalOp.secondary > 0.70f -> 0.15f
+                                else -> 0.85f
+                            }
+                            onUpdateModalParam(modalOp.copy(secondary = nextP))
+                        }
+                    }
+                    ModalOpKind.LoopCut -> {
+                        Text("Cuts:", color = StudioColors.TextMuted, fontSize = 10.sp)
+                        MiniPill("−", false) {
+                            onUpdateModalParam(modalOp.copy(intParam = (modalOp.intParam - 1).coerceAtLeast(1)))
+                        }
+                        Text("${modalOp.intParam}", color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        MiniPill("+", false) {
+                            onUpdateModalParam(modalOp.copy(intParam = (modalOp.intParam + 1).coerceAtMost(8)))
+                        }
+                        MiniPill("Center", false) {
+                            onUpdateModalParam(modalOp.copy(primary = 0.5f))
+                        }
+                    }
+                    ModalOpKind.Poke -> {
+                        MiniPill("Flat", modalOp.primary == 0f) {
+                            onUpdateModalParam(modalOp.copy(primary = 0f))
+                        }
+                        MiniPill("Spike", modalOp.primary > 0.1f) {
+                            onUpdateModalParam(modalOp.copy(primary = 0.35f))
+                        }
+                    }
                 }
             }
-            .clickable { showDialog = true }
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(label, color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-        Text(valueText, color = StudioColors.AccentCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text("⇄", color = StudioColors.TextMuted.copy(alpha = 0.7f), fontSize = 12.sp)
+        }
+
+        // Main scrubbable live readout + Confirm/Cancel for modal ops
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (modalOp != null && onCancelModal != null) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(StudioColors.SurfaceElevated)
+                        .border(1.dp, StudioColors.AccentRed.copy(alpha = 0.7f), CircleShape)
+                        .clickable(onClick = onCancelModal),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = StudioColors.AccentRed, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(StudioColors.SurfaceGlass)
+                    .border(1.5.dp, StudioColors.AccentCyan, RoundedCornerShape(24.dp))
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures { _, dragAmount ->
+                            onScrubDelta(dragAmount)
+                        }
+                    }
+                    .clickable { showDialog = true }
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(label, color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text(valueText, color = StudioColors.AccentCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("⇄", color = StudioColors.TextMuted.copy(alpha = 0.7f), fontSize = 12.sp)
+            }
+
+            if (modalOp != null && onConfirmModal != null) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(StudioColors.AccentCyan)
+                        .clickable(onClick = onConfirmModal),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = "Confirm", tint = StudioColors.BgDeep, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
     }
 
     if (showDialog) {
@@ -70,7 +202,7 @@ fun NumericPill(
                         value = textInput,
                         onValueChange = { textInput = it },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         label = { Text("Value") }
                     )
                 }
@@ -79,13 +211,26 @@ fun NumericPill(
                 TextButton(onClick = {
                     textInput.toFloatOrNull()?.let { onCommitExact(it) }
                     showDialog = false
-                }) {
-                    Text("Apply")
-                }
+                }) { Text("Apply") }
             },
             dismissButton = {
                 TextButton(onClick = { showDialog = false }) { Text("Cancel") }
             }
         )
     }
+}
+
+@Composable
+private fun MiniPill(text: String, active: Boolean, onClick: () -> Unit) {
+    Text(
+        text = text,
+        color = if (active) StudioColors.BgDeep else StudioColors.TextPrimary,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) StudioColors.AccentCyan else StudioColors.SurfaceElevated)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    )
 }

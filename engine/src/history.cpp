@@ -1,37 +1,59 @@
 #include "thumbmesh/history.hpp"
 #include "thumbmesh/io.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 
 namespace tmesh {
 
-History::History(size_t maxSteps) : maxSteps_(maxSteps > 0 ? maxSteps : 64) {}
+History::History(size_t maxSteps, size_t maxMemoryBytes)
+    : maxSteps_(maxSteps > 0 ? maxSteps : 64),
+      maxMemoryBytes_(maxMemoryBytes >= 1024 * 1024 ? maxMemoryBytes : 16 * 1024 * 1024) {}
 
 void History::clear() {
     entries_.clear();
     cursor_ = -1;
 }
 
+size_t History::memoryUsageBytes() const {
+    size_t total = 0;
+    for (const auto& e : entries_) {
+        total += e.label.size() + e.compressedSnapshot.size();
+    }
+    return total;
+}
+
+void History::enforceBudget() {
+    while (entries_.size() > maxSteps_) {
+        entries_.erase(entries_.begin());
+        if (cursor_ > 0) --cursor_;
+    }
+    // Always preserve at least 16 recent undo states even for very dense scenes
+    while (entries_.size() > 16 && memoryUsageBytes() > maxMemoryBytes_) {
+        entries_.erase(entries_.begin());
+        if (cursor_ > 0) --cursor_;
+    }
+    if (entries_.empty()) cursor_ = -1;
+    else cursor_ = std::clamp(cursor_, 0, static_cast<int>(entries_.size()) - 1);
+}
+
 void History::push(const Scene& scene, const std::string& label) {
-    // Discard redo tail if branching.
     if (cursor_ + 1 < static_cast<int>(entries_.size())) {
         entries_.erase(entries_.begin() + cursor_ + 1, entries_.end());
     }
 
+    auto raw = io::serializeScene(scene);
     HistoryEntry entry;
     entry.label = label;
-    entry.snapshot = io::serializeScene(scene);
+    entry.compressedSnapshot = io::compressBytes(raw.data(), raw.size());
     entries_.push_back(std::move(entry));
-
-    if (entries_.size() > maxSteps_) {
-        entries_.erase(entries_.begin());
-    }
     cursor_ = static_cast<int>(entries_.size()) - 1;
+    enforceBudget();
 }
 
 bool History::canUndo() const {
-    return cursor_ > 0;
+    return cursor_ > 0 && cursor_ < static_cast<int>(entries_.size());
 }
 
 bool History::canRedo() const {
@@ -40,75 +62,138 @@ bool History::canRedo() const {
 
 bool History::undo(Scene& scene) {
     if (!canUndo()) return false;
+    int prevCursor = cursor_;
     --cursor_;
-    const auto& snap = entries_[cursor_].snapshot;
-    return io::deserializeScene(snap.data(), snap.size(), scene);
+    const auto& comp = entries_[static_cast<size_t>(cursor_)].compressedSnapshot;
+    std::vector<uint8_t> raw;
+    if (!io::decompressBytes(comp.data(), comp.size(), raw) ||
+        !io::deserializeScene(raw.data(), raw.size(), scene)) {
+        cursor_ = prevCursor;
+        return false;
+    }
+    return true;
 }
 
 bool History::redo(Scene& scene) {
     if (!canRedo()) return false;
+    int prevCursor = cursor_;
     ++cursor_;
-    const auto& snap = entries_[cursor_].snapshot;
-    return io::deserializeScene(snap.data(), snap.size(), scene);
+    const auto& comp = entries_[static_cast<size_t>(cursor_)].compressedSnapshot;
+    std::vector<uint8_t> raw;
+    if (!io::decompressBytes(comp.data(), comp.size(), raw) ||
+        !io::deserializeScene(raw.data(), raw.size(), scene)) {
+        cursor_ = prevCursor;
+        return false;
+    }
+    return true;
 }
 
 std::string History::currentLabel() const {
     if (cursor_ >= 0 && cursor_ < static_cast<int>(entries_.size())) {
-        return entries_[cursor_].label;
+        return entries_[static_cast<size_t>(cursor_)].label;
     }
     return "";
 }
 
+std::string History::undoLabel() const {
+    return canUndo() ? entries_[static_cast<size_t>(cursor_)].label : "";
+}
+
+std::string History::redoLabel() const {
+    return canRedo() ? entries_[static_cast<size_t>(cursor_ + 1)].label : "";
+}
+
 bool History::saveToFile(const std::string& path) const {
-    std::ofstream out(path, std::ios::binary);
-    if (!out) return false;
-    const char magic[4] = {'T', 'H', 'S', 'T'};
-    out.write(magic, 4);
+    std::vector<uint8_t> buf;
+    buf.reserve(4096);
+    auto append = [&](const void* p, size_t n) {
+        const auto* b = static_cast<const uint8_t*>(p);
+        buf.insert(buf.end(), b, b + n);
+    };
+
+    const char magic[4] = {'T', 'H', 'S', '2'}; // v2 compressed + CRC32
+    append(magic, 4);
     uint32_t count = static_cast<uint32_t>(entries_.size());
     int32_t cur = static_cast<int32_t>(cursor_);
-    out.write(reinterpret_cast<const char*>(&count), sizeof(count));
-    out.write(reinterpret_cast<const char*>(&cur), sizeof(cur));
+    append(&count, sizeof(count));
+    append(&cur, sizeof(cur));
     for (const auto& e : entries_) {
         uint32_t lLen = static_cast<uint32_t>(e.label.size());
-        uint32_t sLen = static_cast<uint32_t>(e.snapshot.size());
-        out.write(reinterpret_cast<const char*>(&lLen), sizeof(lLen));
-        out.write(e.label.data(), lLen);
-        out.write(reinterpret_cast<const char*>(&sLen), sizeof(sLen));
-        out.write(reinterpret_cast<const char*>(e.snapshot.data()), sLen);
+        uint32_t sLen = static_cast<uint32_t>(e.compressedSnapshot.size());
+        append(&lLen, sizeof(lLen));
+        if (lLen > 0) append(e.label.data(), lLen);
+        append(&sLen, sizeof(sLen));
+        if (sLen > 0) append(e.compressedSnapshot.data(), sLen);
     }
-    return out.good();
+    uint32_t checksum = io::crc32(buf.data(), buf.size());
+    append(&checksum, sizeof(checksum));
+    return io::writeFileAtomic(path, buf.data(), buf.size());
 }
 
 bool History::loadFromFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return false;
-    char magic[4]{};
-    in.read(magic, 4);
-    if (std::memcmp(magic, "THST", 4) != 0) return false;
+    auto fSize = in.tellg();
+    if (fSize < 12 || fSize > 256 * 1024 * 1024) return false;
+    std::vector<uint8_t> bytes(static_cast<size_t>(fSize));
+    in.seekg(0, std::ios::beg);
+    in.read(reinterpret_cast<char*>(bytes.data()), fSize);
+    if (!in.good()) return false;
+
+    bool isV2 = (std::memcmp(bytes.data(), "THS2", 4) == 0);
+    bool isV1 = (std::memcmp(bytes.data(), "THST", 4) == 0);
+    if (!isV2 && !isV1) return false;
+
+    size_t payloadSize = bytes.size();
+    if (isV2) {
+        if (bytes.size() < 16) return false;
+        uint32_t storedCrc = 0;
+        std::memcpy(&storedCrc, bytes.data() + bytes.size() - 4, 4);
+        payloadSize = bytes.size() - 4;
+        if (io::crc32(bytes.data(), payloadSize) != storedCrc) return false;
+    }
+
+    size_t pos = 4;
+    auto readBytes = [&](void* dst, size_t n) -> bool {
+        if (pos + n > payloadSize) return false;
+        std::memcpy(dst, bytes.data() + pos, n);
+        pos += n;
+        return true;
+    };
+
     uint32_t count = 0;
     int32_t cur = -1;
-    in.read(reinterpret_cast<char*>(&count), sizeof(count));
-    in.read(reinterpret_cast<char*>(&cur), sizeof(cur));
+    if (!readBytes(&count, 4) || !readBytes(&cur, 4)) return false;
     if (count > 512) return false;
+    if (count == 0) {
+        entries_.clear();
+        cursor_ = -1;
+        return true;
+    }
+    if (cur < -1 || cur >= static_cast<int32_t>(count)) return false;
 
     std::vector<HistoryEntry> loaded;
     loaded.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t lLen = 0, sLen = 0;
-        in.read(reinterpret_cast<char*>(&lLen), sizeof(lLen));
-        if (lLen > 1024) return false;
+        if (!readBytes(&lLen, 4) || lLen > 1024) return false;
         HistoryEntry e;
         e.label.resize(lLen);
-        in.read(e.label.data(), lLen);
-        in.read(reinterpret_cast<char*>(&sLen), sizeof(sLen));
-        if (sLen > 64 * 1024 * 1024) return false;
-        e.snapshot.resize(sLen);
-        in.read(reinterpret_cast<char*>(e.snapshot.data()), sLen);
-        if (!in.good()) return false;
+        if (lLen > 0 && !readBytes(e.label.data(), lLen)) return false;
+        if (!readBytes(&sLen, 4) || sLen > 64 * 1024 * 1024) return false;
+        std::vector<uint8_t> snap(sLen);
+        if (sLen > 0 && !readBytes(snap.data(), sLen)) return false;
+        if (isV2) {
+            e.compressedSnapshot = std::move(snap);
+        } else {
+            // Upgrade v1 uncompressed snapshot cleanly
+            e.compressedSnapshot = io::compressBytes(snap.data(), snap.size());
+        }
         loaded.push_back(std::move(e));
     }
+
     entries_ = std::move(loaded);
-    cursor_ = std::min(cur, static_cast<int>(entries_.size()) - 1);
+    cursor_ = std::clamp<int>(cur, 0, static_cast<int>(entries_.size()) - 1);
     return true;
 }
 

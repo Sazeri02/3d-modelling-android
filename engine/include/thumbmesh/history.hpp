@@ -10,13 +10,13 @@ namespace tmesh {
 
 struct HistoryEntry {
     std::string label;
-    std::vector<uint8_t> snapshot; // compact binary .tmesh state
+    std::vector<uint8_t> compressedSnapshot; // compressed .tmesh v2 state
 };
 
-// Undo/Redo history stack supporting 128+ steps and disk persistence.
+// Compressed, memory-budgeted Undo/Redo history stack supporting 128+ steps and crash-safe persistence.
 class History {
 public:
-    explicit History(size_t maxSteps = 128);
+    explicit History(size_t maxSteps = 128, size_t maxMemoryBytes = 32 * 1024 * 1024);
 
     void clear();
     void push(const Scene& scene, const std::string& label);
@@ -29,13 +29,19 @@ public:
 
     size_t count() const { return entries_.size(); }
     int cursor() const { return cursor_; }
+    size_t memoryUsageBytes() const;
     std::string currentLabel() const;
+    std::string undoLabel() const;
+    std::string redoLabel() const;
 
     bool saveToFile(const std::string& path) const;
     bool loadFromFile(const std::string& path);
 
 private:
+    void enforceBudget();
+
     size_t maxSteps_ = 128;
+    size_t maxMemoryBytes_ = 32 * 1024 * 1024;
     std::vector<HistoryEntry> entries_;
     int cursor_ = -1;
 };

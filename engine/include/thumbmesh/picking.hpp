@@ -4,6 +4,24 @@
 
 namespace tmesh {
 
+enum class SelectAction : uint8_t {
+    Replace = 0,
+    Add = 1,
+    Subtract = 2,
+    Toggle = 3
+};
+
+enum class GizmoHandle : uint8_t {
+    None = 0,
+    AxisX = 1,
+    AxisY = 2,
+    AxisZ = 3,
+    PlaneXY = 4,
+    PlaneXZ = 5,
+    PlaneYZ = 6,
+    FreeCenter = 7
+};
+
 struct PickResult {
     bool hit = false;
     uint32_t objectId = 0;
@@ -24,8 +42,7 @@ struct SnapConfig {
     float vertexSnapRadius = 0.15f;
 };
 
-// Smart magnetic picking: checks screen-space enlarged thumb hit radii first
-// (vertex > edge > face depending on mode), with ray-cast verification for faces.
+// Smart magnetic picking with AABB acceleration & front-surface occlusion check.
 PickResult pickScene(
     const Scene& scene,
     const Vec2& screenPx,
@@ -33,7 +50,36 @@ PickResult pickScene(
     float viewHeight,
     const Mat4& viewProj,
     SelectMode mode,
-    float thumbRadiusPx = 36.0f
+    float thumbRadiusPx = 36.0f,
+    bool allowOccluded = false
+);
+
+// Box / Marquee selection for Vertex, Edge, Face, or Object mode.
+uint32_t pickBoxSelection(
+    Scene& scene,
+    const Vec2& cornerA,
+    const Vec2& cornerB,
+    float viewWidth,
+    float viewHeight,
+    const Mat4& viewProj,
+    SelectMode mode,
+    SelectAction action = SelectAction::Replace,
+    bool allowOccluded = true
+);
+
+// 3D Transform Gizmo handle screen-space hit-testing (arrows, planes, rings, center).
+GizmoHandle pickGizmoHandle(
+    const Vec3& pivotWorld,
+    const Vec3& basisX,
+    const Vec3& basisY,
+    const Vec3& basisZ,
+    float gizmoWorldScale,
+    int toolMode, // 1=Move, 2=Rotate, 3=Scale
+    const Vec2& screenPx,
+    float viewWidth,
+    float viewHeight,
+    const Mat4& viewProj,
+    float hitRadiusPx = 28.0f
 );
 
 // Smart magnet snapping for interactive transforms.

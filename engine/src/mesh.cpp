@@ -2,16 +2,45 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <unordered_map>
 
 namespace tmesh {
 
-uint32_t Mesh::addVertex(const Vec3& pos, bool selected) {
+namespace {
+const std::vector<uint32_t> kEmptyIndexList;
+
+bool pointInTri2D(const Vec2& p, const Vec2& a, const Vec2& b, const Vec2& c) {
+    float c1 = (b - a).cross(p - a);
+    float c2 = (c - b).cross(p - b);
+    float c3 = (a - c).cross(p - c);
+    return c1 >= -1e-6f && c2 >= -1e-6f && c3 >= -1e-6f;
+}
+
+bool isQuadConvexIn2D(const Vec2& p0, const Vec2& p1, const Vec2& p2, const Vec2& p3) {
+    float c0 = (p1 - p0).cross(p2 - p1);
+    float c1 = (p2 - p1).cross(p3 - p2);
+    float c2 = (p3 - p2).cross(p0 - p3);
+    float c3 = (p0 - p3).cross(p1 - p0);
+    bool allPos = (c0 >= -1e-6f && c1 >= -1e-6f && c2 >= -1e-6f && c3 >= -1e-6f);
+    bool allNeg = (c0 <= 1e-6f && c1 <= 1e-6f && c2 <= 1e-6f && c3 <= 1e-6f);
+    return allPos || allNeg;
+}
+
+float cornerAngle(const Vec3& prev, const Vec3& curr, const Vec3& next) {
+    Vec3 e1 = (prev - curr).normalized();
+    Vec3 e2 = (next - curr).normalized();
+    return std::acos(std::clamp(e1.dot(e2), -1.0f, 1.0f));
+}
+} // namespace
+
+uint32_t Mesh::addVertex(const Vec3& pos, bool selected, const Vec2& uv) {
     Vertex v;
     v.pos = pos;
+    v.uv = uv;
     v.selected = selected;
     vertices.push_back(v);
-    topologyDirty_ = true;
+    markTopologyDirty();
     return static_cast<uint32_t>(vertices.size() - 1);
 }
 
@@ -19,9 +48,10 @@ uint32_t Mesh::addFace(const std::vector<uint32_t>& verts, uint32_t materialInde
     Face f;
     f.verts = verts;
     f.materialIndex = materialIndex;
+    f.smooth = smoothShading;
     f.selected = selected;
     faces.push_back(std::move(f));
-    topologyDirty_ = true;
+    markTopologyDirty();
     return static_cast<uint32_t>(faces.size() - 1);
 }
 
@@ -29,20 +59,33 @@ void Mesh::clear() {
     vertices.clear();
     faces.clear();
     selectedEdges.clear();
+    sharpEdges.clear();
+    edgeCreases.clear();
     edgesCache_.clear();
-    topologyDirty_ = true;
+    edgeMapCache_.clear();
+    vertexEdgesCache_.clear();
+    vertexFacesCache_.clear();
+    markTopologyDirty();
 }
 
 void Mesh::markTopologyDirty() {
     topologyDirty_ = true;
+    ++topologyVersion_;
+    ++geometryVersion_;
+}
+
+void Mesh::markGeometryDirty() {
+    ++geometryVersion_;
 }
 
 void Mesh::ensureTopology() const {
     if (!topologyDirty_) return;
     edgesCache_.clear();
+    edgeMapCache_.clear();
+    vertexEdgesCache_.assign(vertices.size(), {});
+    vertexFacesCache_.assign(vertices.size(), {});
 
-    std::unordered_map<EdgeKey, uint32_t, EdgeKeyHash> edgeMap;
-    edgeMap.reserve(faces.size() * 2);
+    edgeMapCache_.reserve(faces.size() * 2 + 8);
 
     for (uint32_t fi = 0; fi < static_cast<uint32_t>(faces.size()); ++fi) {
         const auto& fv = faces[fi].verts;
@@ -50,18 +93,26 @@ void Mesh::ensureTopology() const {
         for (size_t i = 0; i < fv.size(); ++i) {
             uint32_t a = fv[i];
             uint32_t b = fv[(i + 1) % fv.size()];
-            if (a == b) continue;
+            if (a < vertices.size()) {
+                vertexFacesCache_[a].push_back(fi);
+            }
+            if (a == b || a >= vertices.size() || b >= vertices.size()) continue;
             EdgeKey key(a, b);
-            auto it = edgeMap.find(key);
-            if (it == edgeMap.end()) {
+            auto it = edgeMapCache_.find(key);
+            if (it == edgeMapCache_.end()) {
                 uint32_t ei = static_cast<uint32_t>(edgesCache_.size());
                 DerivedEdge e;
                 e.v0 = key.a;
                 e.v1 = key.b;
                 e.faces.push_back(fi);
                 e.selected = selectedEdges.count(key) > 0;
+                e.sharp = sharpEdges.count(key) > 0;
+                auto cit = edgeCreases.find(key);
+                e.crease = (cit != edgeCreases.end()) ? cit->second : 0.0f;
                 edgesCache_.push_back(std::move(e));
-                edgeMap.emplace(key, ei);
+                edgeMapCache_.emplace(key, ei);
+                vertexEdgesCache_[key.a].push_back(ei);
+                vertexEdgesCache_[key.b].push_back(ei);
             } else {
                 edgesCache_[it->second].faces.push_back(fi);
             }
@@ -78,23 +129,34 @@ const std::vector<DerivedEdge>& Mesh::edges() const {
 
 int Mesh::findEdgeIndex(uint32_t a, uint32_t b) const {
     ensureTopology();
-    EdgeKey key(a, b);
-    for (size_t i = 0; i < edgesCache_.size(); ++i) {
-        if (edgesCache_[i].v0 == key.a && edgesCache_[i].v1 == key.b) {
-            return static_cast<int>(i);
-        }
-    }
-    return -1;
+    auto it = edgeMapCache_.find(EdgeKey(a, b));
+    return (it != edgeMapCache_.end()) ? static_cast<int>(it->second) : -1;
+}
+
+const std::vector<uint32_t>& Mesh::vertexEdges(uint32_t vi) const {
+    ensureTopology();
+    if (vi >= vertexEdgesCache_.size()) return kEmptyIndexList;
+    return vertexEdgesCache_[vi];
+}
+
+const std::vector<uint32_t>& Mesh::vertexFaces(uint32_t vi) const {
+    ensureTopology();
+    if (vi >= vertexFacesCache_.size()) return kEmptyIndexList;
+    return vertexFacesCache_[vi];
 }
 
 Vec3 Mesh::computeFaceNormal(uint32_t faceIdx) const {
+    if (faceIdx >= faces.size()) return {0.0f, 1.0f, 0.0f};
     const auto& fv = faces[faceIdx].verts;
     if (fv.size() < 3) return {0.0f, 1.0f, 0.0f};
     // Newell's method handles arbitrary non-planar quads & n-gons cleanly.
     Vec3 n{};
     for (size_t i = 0; i < fv.size(); ++i) {
-        const Vec3& curr = vertices[fv[i]].pos;
-        const Vec3& next = vertices[fv[(i + 1) % fv.size()]].pos;
+        uint32_t ia = fv[i];
+        uint32_t ib = fv[(i + 1) % fv.size()];
+        if (ia >= vertices.size() || ib >= vertices.size()) continue;
+        const Vec3& curr = vertices[ia].pos;
+        const Vec3& next = vertices[ib].pos;
         n.x += (curr.y - next.y) * (curr.z + next.z);
         n.y += (curr.z - next.z) * (curr.x + next.x);
         n.z += (curr.x - next.x) * (curr.y + next.y);
@@ -103,44 +165,71 @@ Vec3 Mesh::computeFaceNormal(uint32_t faceIdx) const {
 }
 
 Vec3 Mesh::computeFaceCenter(uint32_t faceIdx) const {
+    if (faceIdx >= faces.size()) return {};
     const auto& fv = faces[faceIdx].verts;
     if (fv.empty()) return {};
     Vec3 sum{};
-    for (uint32_t vi : fv) sum += vertices[vi].pos;
-    return sum / static_cast<float>(fv.size());
+    size_t cnt = 0;
+    for (uint32_t vi : fv) {
+        if (vi < vertices.size()) {
+            sum += vertices[vi].pos;
+            ++cnt;
+        }
+    }
+    return cnt > 0 ? sum / static_cast<float>(cnt) : Vec3{};
+}
+
+float Mesh::computeFaceArea(uint32_t faceIdx) const {
+    if (faceIdx >= faces.size()) return 0.0f;
+    const auto& fv = faces[faceIdx].verts;
+    if (fv.size() < 3) return 0.0f;
+    // Newell's cross sum magnitude * 0.5 equals exact planar polygon area (even for concave polygons!).
+    Vec3 n{};
+    for (size_t i = 0; i < fv.size(); ++i) {
+        uint32_t ia = fv[i];
+        uint32_t ib = fv[(i + 1) % fv.size()];
+        if (ia >= vertices.size() || ib >= vertices.size()) return 0.0f;
+        const Vec3& curr = vertices[ia].pos;
+        const Vec3& next = vertices[ib].pos;
+        n.x += (curr.y - next.y) * (curr.z + next.z);
+        n.y += (curr.z - next.z) * (curr.x + next.x);
+        n.z += (curr.x - next.x) * (curr.y + next.y);
+    }
+    return 0.5f * n.length();
 }
 
 void Mesh::recomputeNormals() {
     for (auto& v : vertices) v.normal = {};
     for (uint32_t fi = 0; fi < static_cast<uint32_t>(faces.size()); ++fi) {
+        const auto& fv = faces[fi].verts;
+        if (fv.size() < 3) continue;
         Vec3 fn = computeFaceNormal(fi);
         faces[fi].normal = fn;
-        for (uint32_t vi : faces[fi].verts) {
-            if (vi < vertices.size()) vertices[vi].normal += fn;
+        float area = std::max(computeFaceArea(fi), 1e-6f);
+        size_t n = fv.size();
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t vp = fv[(i + n - 1) % n];
+            uint32_t vc = fv[i];
+            uint32_t vn = fv[(i + 1) % n];
+            if (vp >= vertices.size() || vc >= vertices.size() || vn >= vertices.size()) continue;
+            // Corner-angle * area weighting avoids pole & sliver artifacts (Max 1999).
+            float ang = std::max(cornerAngle(vertices[vp].pos, vertices[vc].pos, vertices[vn].pos), 1e-4f);
+            vertices[vc].normal += fn * (ang * std::sqrt(area));
         }
     }
     for (auto& v : vertices) {
         v.normal = v.normal.normalized({0.0f, 1.0f, 0.0f});
     }
+    ++geometryVersion_;
 }
 
 AABB Mesh::bounds() const {
     AABB box;
-    for (const auto& v : vertices) box.expand(v.pos);
+    for (const auto& v : vertices) {
+        if (v.pos.isFinite()) box.expand(v.pos);
+    }
     return box;
 }
-
-namespace {
-
-bool pointInTri2D(const Vec2& p, const Vec2& a, const Vec2& b, const Vec2& c) {
-    auto cross2 = [](const Vec2& u, const Vec2& v) { return u.x * v.y - u.y * v.x; };
-    float c1 = cross2(b - a, p - a);
-    float c2 = cross2(c - b, p - b);
-    float c3 = cross2(a - c, p - c);
-    return c1 >= -1e-6f && c2 >= -1e-6f && c3 >= -1e-6f;
-}
-
-} // namespace
 
 std::vector<RenderTriangle> Mesh::triangulate() const {
     std::vector<RenderTriangle> out;
@@ -151,30 +240,45 @@ std::vector<RenderTriangle> Mesh::triangulate() const {
         const auto& fv = f.verts;
         if (fv.size() < 3) continue;
 
+        bool validIdx = true;
+        for (uint32_t vi : fv) {
+            if (vi >= vertices.size()) { validIdx = false; break; }
+        }
+        if (!validIdx) continue;
+
         if (fv.size() == 3) {
             out.push_back({fv[0], fv[1], fv[2], fi, f.materialIndex});
             continue;
         }
-        if (fv.size() == 4) {
-            // Split along shorter diagonal for better quad shading.
-            float d02 = (vertices[fv[0]].pos - vertices[fv[2]].pos).lengthSq();
-            float d13 = (vertices[fv[1]].pos - vertices[fv[3]].pos).lengthSq();
-            if (d02 <= d13) {
-                out.push_back({fv[0], fv[1], fv[2], fi, f.materialIndex});
-                out.push_back({fv[0], fv[2], fv[3], fi, f.materialIndex});
-            } else {
-                out.push_back({fv[1], fv[2], fv[3], fi, f.materialIndex});
-                out.push_back({fv[1], fv[3], fv[0], fi, f.materialIndex});
-            }
-            continue;
-        }
 
-        // General n-gon ear clipping in face-plane 2D basis.
+        // Build stable 2D projection basis in face plane.
         Vec3 n = computeFaceNormal(fi);
         Vec3 ref = (std::fabs(n.y) < 0.9f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
-        Vec3 t1 = ref.cross(n).normalized();
-        Vec3 t2 = n.cross(t1).normalized();
+        Vec3 t1 = ref.cross(n).normalized({1.0f, 0.0f, 0.0f});
+        Vec3 t2 = n.cross(t1).normalized({0.0f, 0.0f, 1.0f});
 
+        if (fv.size() == 4) {
+            Vec2 p0{vertices[fv[0]].pos.dot(t1), vertices[fv[0]].pos.dot(t2)};
+            Vec2 p1{vertices[fv[1]].pos.dot(t1), vertices[fv[1]].pos.dot(t2)};
+            Vec2 p2{vertices[fv[2]].pos.dot(t1), vertices[fv[2]].pos.dot(t2)};
+            Vec2 p3{vertices[fv[3]].pos.dot(t1), vertices[fv[3]].pos.dot(t2)};
+            if (isQuadConvexIn2D(p0, p1, p2, p3)) {
+                // Split convex quad along shorter diagonal for best shading & aspect ratio.
+                float d02 = (vertices[fv[0]].pos - vertices[fv[2]].pos).lengthSq();
+                float d13 = (vertices[fv[1]].pos - vertices[fv[3]].pos).lengthSq();
+                if (d02 <= d13) {
+                    out.push_back({fv[0], fv[1], fv[2], fi, f.materialIndex});
+                    out.push_back({fv[0], fv[2], fv[3], fi, f.materialIndex});
+                } else {
+                    out.push_back({fv[1], fv[2], fv[3], fi, f.materialIndex});
+                    out.push_back({fv[1], fv[3], fv[0], fi, f.materialIndex});
+                }
+                continue;
+            }
+            // Concave quad falls through to ear clipping below so diagonal stays strictly interior!
+        }
+
+        // General n-gon (and concave quad) ear clipping in face-plane 2D basis.
         std::vector<uint32_t> poly = fv;
         std::vector<Vec2> pts;
         pts.reserve(poly.size());
@@ -207,11 +311,10 @@ std::vector<RenderTriangle> Mesh::triangulate() const {
                 bool contains = false;
                 for (size_t j = 0; j < m; ++j) {
                     if (j == prev || j == i || j == next) continue;
-                    Vec2 p = orient > 0.0f ? pts[j] : Vec2{pts[j].x, pts[j].y};
                     if (orient > 0.0f) {
-                        if (pointInTri2D(p, a, b, c)) { contains = true; break; }
+                        if (pointInTri2D(pts[j], a, b, c)) { contains = true; break; }
                     } else {
-                        if (pointInTri2D(p, a, c, b)) { contains = true; break; }
+                        if (pointInTri2D(pts[j], a, c, b)) { contains = true; break; }
                     }
                 }
                 if (!contains) {
@@ -233,6 +336,114 @@ std::vector<RenderTriangle> Mesh::triangulate() const {
     return out;
 }
 
+SplitRenderMesh Mesh::buildSplitRenderMesh() const {
+    SplitRenderMesh res;
+    ensureTopology();
+    auto tris = triangulate();
+    if (tris.empty()) return res;
+
+    float cosThresh = std::cos(std::clamp(autoSmoothAngleDeg, 0.0f, 180.0f) * kDegToRad);
+
+    // Precompute face normals (using cached normals if non-zero, otherwise Newell)
+    std::vector<Vec3> fNormals(faces.size());
+    for (uint32_t fi = 0; fi < static_cast<uint32_t>(faces.size()); ++fi) {
+        fNormals[fi] = computeFaceNormal(fi);
+    }
+
+    // Compute per-(face, vertex) split smooth normal honoring:
+    // - face.smooth || mesh.smoothShading
+    // - sharpEdges breaks
+    // - autoSmoothAngleDeg crease angle threshold
+    struct CornerKey {
+        uint32_t vert;
+        int32_t nx, ny, nz;
+        int32_t uq, vq;
+        bool operator==(const CornerKey& o) const {
+            return vert == o.vert && nx == o.nx && ny == o.ny && nz == o.nz && uq == o.uq && vq == o.vq;
+        }
+    };
+    struct CornerKeyHash {
+        size_t operator()(const CornerKey& k) const {
+            size_t h = static_cast<size_t>(k.vert) * 2654435761u;
+            h ^= static_cast<size_t>(k.nx) * 73856093u;
+            h ^= static_cast<size_t>(k.ny) * 19349663u;
+            h ^= static_cast<size_t>(k.nz) * 83492791u;
+            h ^= static_cast<size_t>(k.uq) * 49979687u;
+            h ^= static_cast<size_t>(k.vq) * 15485863u;
+            return h;
+        }
+    };
+
+    auto computeCornerNormal = [&](uint32_t fi, uint32_t vi) -> Vec3 {
+        const Face& f = faces[fi];
+        Vec3 fn = fNormals[fi];
+        if (!smoothShading && !f.smooth) return fn;
+
+        // Gather all incident faces around vertex vi that are smooth-connected to fi
+        const auto& incFaces = vertexFaces(vi);
+        if (incFaces.size() <= 1) return fn;
+
+        Vec3 accum = fn;
+        for (uint32_t ofi : incFaces) {
+            if (ofi == fi) continue;
+            if (!smoothShading && !faces[ofi].smooth) continue;
+            if (fn.dot(fNormals[ofi]) < cosThresh) continue;
+            // If fi and ofi share an explicit sharp edge, do not blend across it
+            bool blockedBySharp = false;
+            for (uint32_t ei : vertexEdges(vi)) {
+                const auto& e = edgesCache_[ei];
+                if (!e.sharp) continue;
+                bool hasF = false, hasO = false;
+                for (uint32_t ef : e.faces) {
+                    if (ef == fi) hasF = true;
+                    if (ef == ofi) hasO = true;
+                }
+                if (hasF && hasO) { blockedBySharp = true; break; }
+            }
+            if (!blockedBySharp) {
+                accum += fNormals[ofi];
+            }
+        }
+        return accum.normalized(fn);
+    };
+
+    std::unordered_map<CornerKey, uint32_t, CornerKeyHash> vertPool;
+    vertPool.reserve(vertices.size() * 2);
+    res.vertices.reserve(vertices.size() * 2);
+    res.indices.reserve(tris.size() * 3);
+    res.triFaceIndex.reserve(tris.size());
+    res.triMaterialIndex.reserve(tris.size());
+
+    auto getCornerIdx = [&](uint32_t fi, uint32_t vi) -> uint32_t {
+        Vec3 cn = computeCornerNormal(fi, vi);
+        Vec2 uv = vertices[vi].uv;
+        CornerKey key{
+            vi,
+            static_cast<int32_t>(std::lround(cn.x * 1000.0f)),
+            static_cast<int32_t>(std::lround(cn.y * 1000.0f)),
+            static_cast<int32_t>(std::lround(cn.z * 1000.0f)),
+            static_cast<int32_t>(std::lround(uv.x * 10000.0f)),
+            static_cast<int32_t>(std::lround(uv.y * 10000.0f))
+        };
+        auto it = vertPool.find(key);
+        if (it != vertPool.end()) return it->second;
+        uint32_t idx = static_cast<uint32_t>(res.vertices.size());
+        res.vertices.push_back({vertices[vi].pos, cn, uv, vi});
+        vertPool.emplace(key, idx);
+        return idx;
+    };
+
+    for (const auto& t : tris) {
+        res.indices.push_back(getCornerIdx(t.faceIndex, t.v0));
+        res.indices.push_back(getCornerIdx(t.faceIndex, t.v1));
+        res.indices.push_back(getCornerIdx(t.faceIndex, t.v2));
+        res.triFaceIndex.push_back(t.faceIndex);
+        res.triMaterialIndex.push_back(t.materialIndex);
+    }
+
+    return res;
+}
+
 void Mesh::clearSelection() {
     for (auto& v : vertices) v.selected = false;
     for (auto& f : faces) f.selected = false;
@@ -240,6 +451,7 @@ void Mesh::clearSelection() {
     if (!topologyDirty_) {
         for (auto& e : edgesCache_) e.selected = false;
     }
+    ++geometryVersion_;
 }
 
 void Mesh::selectAll(SelectMode mode) {
@@ -254,6 +466,7 @@ void Mesh::selectAll(SelectMode mode) {
     } else if (mode == SelectMode::Face || mode == SelectMode::Object) {
         for (auto& f : faces) f.selected = true;
     }
+    ++geometryVersion_;
 }
 
 void Mesh::invertSelection(SelectMode mode) {
@@ -269,6 +482,7 @@ void Mesh::invertSelection(SelectMode mode) {
     } else if (mode == SelectMode::Face) {
         for (auto& f : faces) f.selected = !f.selected;
     }
+    ++geometryVersion_;
 }
 
 size_t Mesh::selectedVertexCount() const {
@@ -303,7 +517,9 @@ Vec3 Mesh::selectionCentroid(SelectMode mode) const {
     } else if (mode == SelectMode::Face) {
         for (const auto& f : faces) {
             if (!f.selected) continue;
-            for (uint32_t vi : f.verts) vis.insert(vi);
+            for (uint32_t vi : f.verts) {
+                if (vi < vertices.size()) vis.insert(vi);
+            }
         }
     }
     if (vis.empty()) return bounds().center();
@@ -312,12 +528,75 @@ Vec3 Mesh::selectionCentroid(SelectMode mode) const {
     return sum / static_cast<float>(vis.size());
 }
 
+void Mesh::setEdgeSelected(uint32_t a, uint32_t b, bool sel) {
+    EdgeKey key(a, b);
+    if (sel) selectedEdges.insert(key);
+    else selectedEdges.erase(key);
+    if (!topologyDirty_) {
+        auto it = edgeMapCache_.find(key);
+        if (it != edgeMapCache_.end()) edgesCache_[it->second].selected = sel;
+    }
+    ++geometryVersion_;
+}
+
+bool Mesh::isEdgeSelected(uint32_t a, uint32_t b) const {
+    return selectedEdges.count(EdgeKey(a, b)) > 0;
+}
+
+void Mesh::setEdgeSharp(uint32_t a, uint32_t b, bool sharp) {
+    EdgeKey key(a, b);
+    if (sharp) sharpEdges.insert(key);
+    else sharpEdges.erase(key);
+    if (!topologyDirty_) {
+        auto it = edgeMapCache_.find(key);
+        if (it != edgeMapCache_.end()) edgesCache_[it->second].sharp = sharp;
+    }
+    ++geometryVersion_;
+}
+
+bool Mesh::isEdgeSharp(uint32_t a, uint32_t b) const {
+    return sharpEdges.count(EdgeKey(a, b)) > 0;
+}
+
+void Mesh::setEdgeCrease(uint32_t a, uint32_t b, float crease) {
+    EdgeKey key(a, b);
+    float c = std::clamp(crease, 0.0f, 1.0f);
+    if (c <= 1e-4f) edgeCreases.erase(key);
+    else edgeCreases[key] = c;
+    if (!topologyDirty_) {
+        auto it = edgeMapCache_.find(key);
+        if (it != edgeMapCache_.end()) edgesCache_[it->second].crease = c;
+    }
+    ++geometryVersion_;
+}
+
+float Mesh::edgeCrease(uint32_t a, uint32_t b) const {
+    auto it = edgeCreases.find(EdgeKey(a, b));
+    return (it != edgeCreases.end()) ? it->second : 0.0f;
+}
+
 void Mesh::compact() {
-    // Drop degenerate faces first.
+    // Strip consecutive duplicates inside each face and drop degenerate faces.
+    for (auto& f : faces) {
+        std::vector<uint32_t> cleaned;
+        cleaned.reserve(f.verts.size());
+        for (uint32_t vi : f.verts) {
+            if (vi >= vertices.size()) { cleaned.clear(); break; }
+            if (cleaned.empty() || cleaned.back() != vi) cleaned.push_back(vi);
+        }
+        if (cleaned.size() >= 2 && cleaned.front() == cleaned.back()) cleaned.pop_back();
+        f.verts = std::move(cleaned);
+    }
+
     faces.erase(
         std::remove_if(faces.begin(), faces.end(), [&](const Face& f) {
             if (f.verts.size() < 3) return true;
-            for (uint32_t vi : f.verts) if (vi >= vertices.size()) return true;
+            // Reject faces containing duplicate non-adjacent vertices
+            for (size_t i = 0; i < f.verts.size(); ++i) {
+                for (size_t j = i + 1; j < f.verts.size(); ++j) {
+                    if (f.verts[i] == f.verts[j]) return true;
+                }
+            }
             return false;
         }),
         faces.end()
@@ -337,45 +616,123 @@ void Mesh::compact() {
         }
     }
 
-    std::unordered_set<EdgeKey, EdgeKeyHash> newSelEdges;
-    for (const auto& ek : selectedEdges) {
-        if (ek.a < remap.size() && ek.b < remap.size() && remap[ek.a] >= 0 && remap[ek.b] >= 0) {
-            newSelEdges.insert(EdgeKey(static_cast<uint32_t>(remap[ek.a]), static_cast<uint32_t>(remap[ek.b])));
+    auto remapEdgeSet = [&](const std::unordered_set<EdgeKey, EdgeKeyHash>& src) {
+        std::unordered_set<EdgeKey, EdgeKeyHash> dst;
+        for (const auto& ek : src) {
+            if (ek.a < remap.size() && ek.b < remap.size() && remap[ek.a] >= 0 && remap[ek.b] >= 0 && remap[ek.a] != remap[ek.b]) {
+                dst.insert(EdgeKey(static_cast<uint32_t>(remap[ek.a]), static_cast<uint32_t>(remap[ek.b])));
+            }
+        }
+        return dst;
+    };
+
+    std::unordered_map<EdgeKey, float, EdgeKeyHash> newCreases;
+    for (const auto& [ek, val] : edgeCreases) {
+        if (ek.a < remap.size() && ek.b < remap.size() && remap[ek.a] >= 0 && remap[ek.b] >= 0 && remap[ek.a] != remap[ek.b]) {
+            newCreases[EdgeKey(static_cast<uint32_t>(remap[ek.a]), static_cast<uint32_t>(remap[ek.b]))] = val;
         }
     }
 
     vertices = std::move(newVerts);
-    selectedEdges = std::move(newSelEdges);
-    topologyDirty_ = true;
+    selectedEdges = remapEdgeSet(selectedEdges);
+    sharpEdges = remapEdgeSet(sharpEdges);
+    edgeCreases = std::move(newCreases);
+    markTopologyDirty();
     recomputeNormals();
 }
 
-void Mesh::setEdgeSelected(uint32_t a, uint32_t b, bool sel) {
-    EdgeKey key(a, b);
-    if (sel) selectedEdges.insert(key);
-    else selectedEdges.erase(key);
-    if (!topologyDirty_) {
-        for (auto& e : edgesCache_) {
-            if (e.v0 == key.a && e.v1 == key.b) {
-                e.selected = sel;
-                break;
+bool Mesh::isValid() const {
+    for (const auto& v : vertices) {
+        if (!v.pos.isFinite()) return false;
+    }
+    for (const auto& f : faces) {
+        if (f.verts.size() < 3) return false;
+        for (size_t i = 0; i < f.verts.size(); ++i) {
+            uint32_t vi = f.verts[i];
+            if (vi >= vertices.size()) return false;
+            for (size_t j = i + 1; j < f.verts.size(); ++j) {
+                if (vi == f.verts[j]) return false;
             }
         }
     }
+    return true;
 }
 
-bool Mesh::isEdgeSelected(uint32_t a, uint32_t b) const {
-    return selectedEdges.count(EdgeKey(a, b)) > 0;
-}
+MeshDiagnostics Mesh::diagnose() const {
+    MeshDiagnostics d;
+    d.vertexCount = static_cast<uint32_t>(vertices.size());
+    d.faceCount = static_cast<uint32_t>(faces.size());
 
-bool Mesh::isValid() const {
-    for (const auto& f : faces) {
-        if (f.verts.size() < 3) return false;
-        for (uint32_t vi : f.verts) {
-            if (vi >= vertices.size()) return false;
+    for (const auto& v : vertices) {
+        if (!v.pos.isFinite()) {
+            d.hasNaN = true;
+            d.valid = false;
         }
     }
-    return true;
+
+    for (uint32_t fi = 0; fi < static_cast<uint32_t>(faces.size()); ++fi) {
+        const auto& fv = faces[fi].verts;
+        if (fv.size() < 3) {
+            ++d.degenerateFaceCount;
+            d.valid = false;
+            continue;
+        }
+        bool dupOrOob = false;
+        for (size_t i = 0; i < fv.size(); ++i) {
+            if (fv[i] >= vertices.size()) { dupOrOob = true; break; }
+            for (size_t j = i + 1; j < fv.size(); ++j) {
+                if (fv[i] == fv[j]) { dupOrOob = true; break; }
+            }
+            if (dupOrOob) break;
+        }
+        if (dupOrOob) {
+            ++d.degenerateFaceCount;
+            d.valid = false;
+            continue;
+        }
+        float area = computeFaceArea(fi);
+        d.surfaceArea += area;
+        if (area < 1e-8f) ++d.degenerateFaceCount;
+        d.triangleCount += static_cast<uint32_t>(fv.size() - 2);
+        if (fv.size() == 4) ++d.quadCount;
+        else if (fv.size() > 4) ++d.ngonCount;
+    }
+
+    ensureTopology();
+    d.edgeCount = static_cast<uint32_t>(edgesCache_.size());
+    for (const auto& e : edgesCache_) {
+        if (e.faces.size() == 1) ++d.boundaryEdgeCount;
+        else if (e.faces.size() > 2) ++d.nonManifoldEdgeCount;
+    }
+
+    d.manifold = (d.nonManifoldEdgeCount == 0 && d.degenerateFaceCount == 0 && d.valid);
+    d.watertight = (d.manifold && d.boundaryEdgeCount == 0 && d.faceCount >= 4);
+    d.eulerCharacteristic = static_cast<int32_t>(d.vertexCount) - static_cast<int32_t>(d.edgeCount) + static_cast<int32_t>(d.faceCount);
+    d.signedVolume = d.valid ? signedVolume() : 0.0f;
+    return d;
+}
+
+uint32_t Mesh::repair() {
+    uint32_t fixed = 0;
+    for (auto& v : vertices) {
+        if (!v.pos.isFinite()) {
+            v.pos = {};
+            ++fixed;
+        }
+        if (!v.uv.isFinite()) v.uv = {};
+    }
+    size_t oldF = faces.size();
+    compact();
+    if (faces.size() < oldF) fixed += static_cast<uint32_t>(oldF - faces.size());
+    return fixed;
+}
+
+float Mesh::surfaceArea() const {
+    double total = 0.0;
+    for (uint32_t fi = 0; fi < static_cast<uint32_t>(faces.size()); ++fi) {
+        total += static_cast<double>(computeFaceArea(fi));
+    }
+    return static_cast<float>(total);
 }
 
 float Mesh::signedVolume() const {
@@ -395,22 +752,88 @@ void Mesh::append(const Mesh& other, const Mat4& xform, uint32_t materialOffset)
     vertices.reserve(vertices.size() + other.vertices.size());
     faces.reserve(faces.size() + other.faces.size());
 
+    bool flipWinding = (xform.determinant3x3() < 0.0f);
+
     for (const auto& v : other.vertices) {
         Vertex nv;
         nv.pos = xform.transformPoint(v.pos);
+        nv.uv = v.uv;
         nv.selected = false;
         vertices.push_back(nv);
     }
     for (const auto& f : other.faces) {
         Face nf;
         nf.verts.reserve(f.verts.size());
-        for (uint32_t vi : f.verts) nf.verts.push_back(baseV + vi);
+        if (flipWinding) {
+            for (auto it = f.verts.rbegin(); it != f.verts.rend(); ++it) nf.verts.push_back(baseV + *it);
+        } else {
+            for (uint32_t vi : f.verts) nf.verts.push_back(baseV + vi);
+        }
         nf.materialIndex = f.materialIndex + materialOffset;
+        nf.smooth = f.smooth;
         nf.selected = false;
+        nf.sourceFaceId = f.sourceFaceId;
         faces.push_back(std::move(nf));
     }
-    topologyDirty_ = true;
+    for (const auto& ek : other.sharpEdges) {
+        sharpEdges.insert(EdgeKey(baseV + ek.a, baseV + ek.b));
+    }
+    for (const auto& [ek, c] : other.edgeCreases) {
+        edgeCreases[EdgeKey(baseV + ek.a, baseV + ek.b)] = c;
+    }
+    markTopologyDirty();
     recomputeNormals();
+}
+
+void Mesh::projectUVs(UVProjection mode, float scale) {
+    if (vertices.empty()) return;
+    float s = std::max(scale, 1e-4f);
+    AABB box = bounds();
+    Vec3 c = box.center();
+    Vec3 sz = box.size();
+    float maxExt = std::max({sz.x, sz.y, sz.z, 1e-4f});
+
+    recomputeNormals();
+
+    for (auto& v : vertices) {
+        Vec3 rel = v.pos - c;
+        switch (mode) {
+            case UVProjection::Box: {
+                Vec3 an{std::fabs(v.normal.x), std::fabs(v.normal.y), std::fabs(v.normal.z)};
+                if (an.x >= an.y && an.x >= an.z) {
+                    v.uv = {(rel.z / maxExt + 0.5f) * s, (rel.y / maxExt + 0.5f) * s};
+                } else if (an.y >= an.x && an.y >= an.z) {
+                    v.uv = {(rel.x / maxExt + 0.5f) * s, (rel.z / maxExt + 0.5f) * s};
+                } else {
+                    v.uv = {(rel.x / maxExt + 0.5f) * s, (rel.y / maxExt + 0.5f) * s};
+                }
+                break;
+            }
+            case UVProjection::Planar:
+                v.uv = {(rel.x / maxExt + 0.5f) * s, (rel.z / maxExt + 0.5f) * s};
+                break;
+            case UVProjection::Cylindrical: {
+                float u = (std::atan2(rel.z, rel.x) / kTwoPi + 0.5f) * s;
+                float vv = ((rel.y / std::max(sz.y, 1e-4f)) + 0.5f) * s;
+                v.uv = {u, vv};
+                break;
+            }
+            case UVProjection::Spherical: {
+                Vec3 dir = rel.normalized({0.0f, 1.0f, 0.0f});
+                float u = (std::atan2(dir.z, dir.x) / kTwoPi + 0.5f) * s;
+                float vv = (std::asin(std::clamp(dir.y, -1.0f, 1.0f)) / kPi + 0.5f) * s;
+                v.uv = {u, vv};
+                break;
+            }
+        }
+    }
+    ++geometryVersion_;
+}
+
+void Mesh::tagSourceFaces() {
+    for (uint32_t fi = 0; fi < static_cast<uint32_t>(faces.size()); ++fi) {
+        faces[fi].sourceFaceId = fi;
+    }
 }
 
 size_t Mesh::triangleCount() const {

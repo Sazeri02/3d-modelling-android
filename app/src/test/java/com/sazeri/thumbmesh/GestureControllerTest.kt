@@ -21,14 +21,52 @@ class GestureControllerTest {
     }
 
     @Test
-    fun singleDragInMoveToolTransformsAndCommits() {
+    fun singleDragInMoveToolBeginsTransformsAndCommits() {
         val gc = GestureController(touchSlopPx = 10f)
         gc.onDown(100f, 100f, 0L, 1)
-        val move = gc.onMoveSingle(140f, 100f, 30L, ToolMode.Move, SelectMode.Face, snapEnabled = true, snapStepPx = 20f)
+        val begin = gc.onMoveSingle(120f, 100f, 20L, ToolMode.Move, SelectMode.Face, snapEnabled = true, snapStepPx = 20f)
+        assertTrue(begin is GestureController.Output.BeginTransform)
+        val move = gc.onMoveSingle(150f, 100f, 40L, ToolMode.Move, SelectMode.Face, snapEnabled = true, snapStepPx = 20f)
         assertTrue(move is GestureController.Output.TransformDrag)
-        assertTrue((move as GestureController.Output.TransformDrag).snappedTick)
-        val up = gc.onUp(140f, 100f, 60L, SelectMode.Face)
+        move as GestureController.Output.TransformDrag
+        assertEquals(50f, move.totalDx, 0.01f)
+        assertTrue(move.snappedTick)
+        val up = gc.onUp(150f, 100f, 60L, SelectMode.Face)
         assertEquals(GestureController.Output.CommitTransform, up)
+    }
+
+    @Test
+    fun boxSelectDragsAndCommitsMarquee() {
+        val gc = GestureController(touchSlopPx = 8f)
+        gc.onDown(50f, 60f, 0L, 1)
+        val upd = gc.onMoveSingle(180f, 210f, 40L, ToolMode.BoxSelect, SelectMode.Vertex, snapEnabled = false)
+        assertTrue(upd is GestureController.Output.BoxSelectUpdate)
+        val commit = gc.onUp(180f, 210f, 90L, SelectMode.Vertex)
+        assertTrue(commit is GestureController.Output.BoxSelectCommit)
+        commit as GestureController.Output.BoxSelectCommit
+        assertEquals(50f, commit.x0, 0.01f)
+        assertEquals(180f, commit.x1, 0.01f)
+    }
+
+    @Test
+    fun modalOpActiveRoutesDragToModalDrag() {
+        val gc = GestureController(touchSlopPx = 8f)
+        gc.onDown(100f, 100f, 0L, 1)
+        val md = gc.onMoveSingle(145f, 102f, 35L, ToolMode.Select, SelectMode.Face, snapEnabled = false, modalOpActive = true)
+        assertTrue(md is GestureController.Output.ModalDrag)
+        assertEquals(45f, (md as GestureController.Output.ModalDrag).totalDx, 0.01f)
+    }
+
+    @Test
+    fun liftingOneFingerFromPinchDoesNotOrbitJump() {
+        val gc = GestureController(touchSlopPx = 8f)
+        gc.onDown(100f, 100f, 0L, 1)
+        gc.onPointerDown(100f, 100f, 200f, 100f, 2)
+        gc.onMoveTwo(110f, 105f, 220f, 105f)
+        gc.onPointerUp(220f, 105f)
+        // Residual 1-finger move after 2-finger pinch must NOT jump camera!
+        val afterLift = gc.onMoveSingle(260f, 140f, 60L, ToolMode.Select, SelectMode.Face, snapEnabled = false)
+        assertEquals(GestureController.Output.None, afterLift)
     }
 
     @Test

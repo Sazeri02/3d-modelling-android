@@ -3,6 +3,7 @@ package com.sazeri.thumbmesh.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,26 +13,41 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sazeri.thumbmesh.core.MeshDiagnosticsDto
 import com.sazeri.thumbmesh.core.SceneObjectDto
 import com.sazeri.thumbmesh.ui.theme.StudioColors
 
@@ -39,18 +55,33 @@ import com.sazeri.thumbmesh.ui.theme.StudioColors
 fun OutlinerSheet(
     objects: List<SceneObjectDto>,
     activeObjectId: Int,
+    diagnostics: MeshDiagnosticsDto,
     onSelect: (Int) -> Unit,
+    onRename: (Int, String) -> Unit,
     onToggleVisible: (SceneObjectDto) -> Unit,
     onToggleLocked: (SceneObjectDto) -> Unit,
     onDuplicate: (Int) -> Unit,
     onDelete: (Int) -> Unit,
-    onMergeActive: (Int) -> Unit,
+    onMergePair: (Int, Int) -> Unit,
+    onSetParent: (Int, Int) -> Unit,
+    onUpdateTransform: (Int, Float, Float, Float, Float, Float, Float, Float, Float, Float) -> Unit,
+    onSetSmoothShading: (Boolean, Float) -> Unit,
+    onSetOrigin: (Int) -> Unit,
+    onFreezeTransforms: () -> Unit,
+    onRepairMesh: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var tab by remember { mutableIntStateOf(0) }
+    var renameTarget by remember { mutableStateOf<SceneObjectDto?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var mergePickerOpen by remember { mutableStateOf(false) }
+
+    val active = objects.firstOrNull { it.id == activeObjectId }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(StudioColors.SurfaceElevated)
             .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(22.dp))
@@ -58,60 +89,257 @@ fun OutlinerSheet(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Scene Outliner (${objects.size})", color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            if (objects.size >= 2) {
-                TextButton(onClick = { onMergeActive(activeObjectId) }) {
+            Text("Scene (${objects.size})", color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (objects.size >= 2 && tab == 0) {
+                TextButton(onClick = { mergePickerOpen = !mergePickerOpen }) {
                     Icon(Icons.AutoMirrored.Rounded.MergeType, contentDescription = null, modifier = Modifier.size(16.dp), tint = StudioColors.AccentCyan)
-                    Text("Merge", fontSize = 11.sp, color = StudioColors.AccentCyan)
+                    Text("Join", fontSize = 11.sp, color = StudioColors.AccentCyan)
                 }
             }
             TextButton(onClick = onDismiss) { Text("Close", color = StudioColors.TextMuted) }
         }
 
-        LazyColumn(
-            modifier = Modifier.heightIn(max = 240.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        // Tabs: Hierarchy vs Active Object Inspector
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(StudioColors.BgDeep)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            items(objects, key = { it.id }) { obj ->
-                val isActive = obj.id == activeObjectId
+            listOf("Hierarchy", "Inspector").forEachIndexed { idx, lbl ->
+                val sel = tab == idx
+                Text(
+                    text = lbl,
+                    color = if (sel) StudioColors.BgDeep else StudioColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (sel) StudioColors.AccentCyan else Color.Transparent)
+                        .clickable { tab = idx }
+                        .padding(vertical = 6.dp)
+                )
+            }
+        }
+
+        if (tab == 0) {
+            if (mergePickerOpen && active != null) {
+                val others = objects.filter { it.id != active.id }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Join with:", color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    others.forEach { o ->
+                        Text(
+                            text = o.name,
+                            color = StudioColors.TextPrimary,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(StudioColors.BgDeep)
+                                .border(1.dp, StudioColors.AccentCyan.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                .clickable {
+                                    mergePickerOpen = false
+                                    onMergePair(active.id, o.id)
+                                }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.heightIn(max = 220.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(objects, key = { it.id }) { obj ->
+                    val isActive = obj.id == activeObjectId
+                    val hasParent = obj.parentId != 0
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = if (hasParent) 16.dp else 0.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isActive) StudioColors.AccentCyan.copy(alpha = 0.16f) else StudioColors.BgDeep)
+                            .border(1.dp, if (isActive) StudioColors.AccentCyan else StudioColors.BorderSubtle, RoundedCornerShape(12.dp))
+                            .clickable { onSelect(obj.id) }
+                            .padding(start = 10.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = (if (hasParent) "↳ " else "") + obj.name,
+                                color = StudioColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text("${obj.faces}f · ${obj.vertices}v · ${obj.modifierCount} mods", color = StudioColors.TextMuted, fontSize = 10.sp)
+                        }
+                        IconButton(onClick = { renameTarget = obj; renameText = obj.name }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Rename", tint = StudioColors.TextMuted, modifier = Modifier.size(15.dp))
+                        }
+                        IconButton(onClick = { onToggleVisible(obj) }, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                if (obj.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                contentDescription = "Visible",
+                                tint = if (obj.visible) StudioColors.TextPrimary else StudioColors.TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(onClick = { onToggleLocked(obj) }, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                if (obj.locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                contentDescription = "Lock",
+                                tint = if (obj.locked) StudioColors.AccentAmber else StudioColors.TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(onClick = { onDuplicate(obj.id) }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate", tint = StudioColors.TextPrimary, modifier = Modifier.size(15.dp))
+                        }
+                        IconButton(onClick = { onDelete(obj.id) }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioColors.AccentRed, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        } else if (active != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 240.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Transform numeric readout + reset/freeze/origin actions
+                Text(
+                    text = "Pos (${"%.2f".format(active.posX)}, ${"%.2f".format(active.posY)}, ${"%.2f".format(active.posZ)}) · " +
+                        "Rot (${"%.0f".format(active.rotX)}°, ${"%.0f".format(active.rotY)}°, ${"%.0f".format(active.rotZ)}°) · " +
+                        "Scale (${"%.2f".format(active.scaleX)}, ${"%.2f".format(active.scaleY)}, ${"%.2f".format(active.scaleZ)})",
+                    color = StudioColors.TextMuted,
+                    fontSize = 10.sp
+                )
+
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    InspectorChip("Reset TRS") {
+                        onUpdateTransform(active.id, 0f, 0.5f, 0f, 0f, 0f, 0f, 1f, 1f, 1f)
+                    }
+                    InspectorChip("Freeze TRS", onClick = onFreezeTransforms)
+                    InspectorChip("Origin Center") { onSetOrigin(0) }
+                    InspectorChip("Origin Bottom") { onSetOrigin(1) }
+                    InspectorChip("Origin World") { onSetOrigin(2) }
+                }
+
+                // Parent selector
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Parent:", color = StudioColors.TextMuted, fontSize = 11.sp)
+                    InspectorChip("None", active.parentId == 0) { onSetParent(active.id, 0) }
+                    objects.filter { it.id != active.id }.forEach { cand ->
+                        InspectorChip(cand.name, active.parentId == cand.id) { onSetParent(active.id, cand.id) }
+                    }
+                }
+
+                // Smooth Shading & Auto-Smooth Angle
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Smooth Shading (${"%.0f".format(active.autoSmoothAngleDeg)}°)", color = StudioColors.TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = active.smoothShading,
+                        onCheckedChange = { onSetSmoothShading(it, active.autoSmoothAngleDeg) }
+                    )
+                }
+                if (active.smoothShading) {
+                    Slider(
+                        value = active.autoSmoothAngleDeg.coerceIn(5f, 120f),
+                        onValueChange = { onSetSmoothShading(true, it) },
+                        valueRange = 5f..120f
+                    )
+                }
+
+                // Mesh Diagnostics Health Card
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isActive) StudioColors.AccentCyan.copy(alpha = 0.16f) else StudioColors.BgDeep)
-                        .border(1.dp, if (isActive) StudioColors.AccentCyan else StudioColors.BorderSubtle, RoundedCornerShape(12.dp))
-                        .clickable { onSelect(obj.id) }
-                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(StudioColors.BgDeep)
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(obj.name, color = StudioColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${obj.faces} faces · ${obj.vertices} v · ${obj.modifierCount} mods", color = StudioColors.TextMuted, fontSize = 10.sp)
-                    }
-                    IconButton(onClick = { onToggleVisible(obj) }, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            if (obj.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = "Visible",
-                            tint = if (obj.visible) StudioColors.TextPrimary else StudioColors.TextMuted,
-                            modifier = Modifier.size(18.dp)
+                    Column {
+                        Text(
+                            text = when {
+                                diagnostics.watertight -> "Watertight Solid ✓"
+                                diagnostics.manifold -> "Open Manifold (${diagnostics.boundaryEdges} open)"
+                                else -> "Non-Manifold Geometry"
+                            },
+                            color = when {
+                                diagnostics.watertight -> StudioColors.AccentGreen
+                                diagnostics.manifold -> StudioColors.AccentAmber
+                                else -> StudioColors.AccentRed
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${diagnostics.quads} quads · ${diagnostics.ngons} n-gons · Area ${"%.2f".format(diagnostics.surfaceArea)}m² · Vol ${"%.2f".format(diagnostics.volume)}m³",
+                            color = StudioColors.TextMuted,
+                            fontSize = 10.sp
                         )
                     }
-                    IconButton(onClick = { onToggleLocked(obj) }, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            if (obj.locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                            contentDescription = "Lock",
-                            tint = if (obj.locked) StudioColors.AccentAmber else StudioColors.TextMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(onClick = { onDuplicate(obj.id) }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate", tint = StudioColors.TextPrimary, modifier = Modifier.size(16.dp))
-                    }
-                    IconButton(onClick = { onDelete(obj.id) }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioColors.AccentRed, modifier = Modifier.size(17.dp))
-                    }
+                    InspectorChip("Repair", onClick = onRepairMesh)
                 }
             }
         }
     }
+
+    if (renameTarget != null) {
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename Object") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    label = { Text("Name") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val t = renameText.trim()
+                    if (t.isNotEmpty()) onRename(renameTarget!!.id, t)
+                    renameTarget = null
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun InspectorChip(label: String, active: Boolean = false, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = if (active) StudioColors.BgDeep else StudioColors.TextPrimary,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) StudioColors.AccentCyan else StudioColors.BgDeep)
+            .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp)
+    )
 }
