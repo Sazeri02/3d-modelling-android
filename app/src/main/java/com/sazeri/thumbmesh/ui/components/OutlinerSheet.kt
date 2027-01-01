@@ -332,7 +332,7 @@ fun OutlinerSheet(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${diagnostics.quads} quads · ${diagnostics.ngons} n-gons · Area ${ "%.5g".format(diagnostics.surfaceArea) } m² · Vol ${if (diagnostics.watertight) "%.5g m³".format(diagnostics.volume) else "unverified"}",
+                            text = "${diagnostics.quads} quads · ${diagnostics.ngons} n-gons · Area ${ "%.5g".format(diagnostics.surfaceArea) } m² · Estimated volume ${if (diagnostics.watertight) "%.5g m³".format(diagnostics.volume) else "unverified"}",
                             color = StudioColors.TextMuted,
                             fontSize = 10.sp
                         )

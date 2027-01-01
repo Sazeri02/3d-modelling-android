@@ -28,6 +28,7 @@ object NativeEngine {
     external fun nativeSetAxisGuide(axis: Int)
     external fun nativeSetActiveTool(tool: Int)
     external fun nativeSetSnapConfig(enabled: Boolean, gridStep: Float, angleStep: Float)
+    external fun nativeSetPivotPoint(x: Float, y: Float, z: Float): Boolean
     external fun nativeSetPivotMode(mode: Int)
     external fun nativeSetOrientationMode(mode: Int)
     external fun nativeSetLoupeState(active: Boolean, touchX: Float, touchY: Float, centerX: Float, centerY: Float, sizePx: Float)
@@ -142,6 +143,7 @@ object NativeEngine {
 
     // Summary & File I/O
     external fun nativeGetSceneSummary(): String
+    external fun nativeDocumentRevision(): Long
     external fun nativeSaveProject(path: String): Boolean
     external fun nativeCopyDocument(source: String, destination: String, title: String): Boolean
     external fun nativeLoadProject(path: String): Boolean

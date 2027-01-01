@@ -1203,6 +1203,17 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
         parsed.objects.push_back(std::move(o));
     }
 
+    // Check the entire parent forest before publishing a document.
+    std::unordered_map<uint32_t,uint32_t> parents;
+    for (const auto& obj : parsed.objects)
+        if (!obj.id || !parents.emplace(obj.id, obj.parentId).second) return false;
+    std::unordered_set<uint32_t> verified;
+    for (const auto& obj : parsed.objects) {
+        std::unordered_set<uint32_t> path;
+        for (uint32_t id = obj.id; id && !verified.count(id); id = parents.at(id))
+            if (!parents.count(id) || !path.insert(id).second) return false;
+        verified.insert(path.begin(), path.end());
+    }
     parsed.syncNextIds();
     outScene = std::move(parsed);
     return true;

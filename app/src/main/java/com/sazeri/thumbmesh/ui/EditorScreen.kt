@@ -127,6 +127,28 @@ fun EditorScreen(
 
     fun toast(msg: String) { toastText = msg }
 
+    fun share(format: String) {
+        if (modalOp != null) {
+            toast("Confirm or cancel the preview first")
+            return
+        }
+        val title = summary.name
+        toast("Preparing ${format.uppercase()}…")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.exportToFile(currentFileName, title, format) }
+            if (result == null) {
+                toast("Export failed. Check visible geometry, modifiers and free space.")
+                return@launch
+            }
+            try {
+                repo.shareExportedFile(result)
+                toast("Choose where to save or send the file")
+            } catch (e: android.content.ActivityNotFoundException) {
+                toast("No compatible sharing app available")
+            }
+        }
+    }
+
     fun closeAllSheets() {
         showOutliner = false
         showMaterials = false
@@ -136,7 +158,7 @@ fun EditorScreen(
 
     /**
      * Thread-safe GL executor: runs [glBlock] on GL thread, triggers render, then posts [onUiDone]
-     * and summary refresh strictly onto the Android main thread (zero Compose thread-safety bugs!).
+     * and summary refresh strictly onto the Android main thread afterward.
      */
     fun runGL(refreshSummary: Boolean = true, onUiDone: (() -> Unit)? = null, glBlock: () -> Unit) {
         val v = glView
@@ -146,9 +168,7 @@ fun EditorScreen(
                 if (onUiDone != null) v.post { onUiDone() }
             }
         } else {
-            glBlock()
-            onUiDone?.invoke()
-            if (refreshSummary) onRefreshSummary()
+            toast("Viewport is starting. Try again in a moment.")
         }
     }
 
@@ -192,8 +212,11 @@ fun EditorScreen(
     fun updateModalOp(next: ModalOpState) {
         modalOp = next
         val ax = axisLock.code
-        glView?.preview {
-            NativeEngine.nativeUpdateModalOp(next.primary, next.secondary, next.intParam, next.flagParam, ax)
+        val view = glView ?: return
+        view.preview {
+            if (!NativeEngine.nativeUpdateModalOp(next.primary, next.secondary, next.intParam, next.flagParam, ax)) {
+                view.post { if (modalOp == next) toast("Invalid preview. Adjust the value or cancel.") }
+            }
         }
     }
 
@@ -231,7 +254,7 @@ fun EditorScreen(
             when (event) {
                 Lifecycle.Event.ON_RESUME -> glView?.onResume()
                 Lifecycle.Event.ON_PAUSE -> {
-                    scope.launch {
+                    scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                         if (!withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { repo.saveCurrent(currentFileName) })
                             toast("Save failed. Keep this document open.")
                     }
@@ -327,7 +350,7 @@ fun EditorScreen(
                 "sel_coplanar" -> if (NativeEngine.nativeSelectCoplanar(12f)) "Selected coplanar" else "Select seed face"
                 "sel_boundary" -> if (NativeEngine.nativeSelectBoundary()) "Selected boundary edges" else "Mesh is closed"
                 "sel_sharp" -> if (NativeEngine.nativeSelectSharp(35f)) "Selected sharp edges" else "No sharp edges"
-                "sel_nonmanifold" -> if (NativeEngine.nativeSelectNonManifold()) "Selected non-manifold" else "Mesh is clean manifold!"
+                "sel_nonmanifold" -> if (NativeEngine.nativeSelectNonManifold()) "Selected non-manifold" else "No non-manifold edges selected"
                 else -> ""
             }
         }
@@ -368,6 +391,19 @@ fun EditorScreen(
     }
 
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 460
+    var showPivot by remember { mutableStateOf(false) }
+    var showShortcuts by remember { mutableStateOf(false) }
+    if (showShortcuts) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { showShortcuts = false }, title = { Text("Viewport shortcuts") },
+        text = { Text("Left / Right    Previous / next element\nF    Frame active\nCtrl+A    Select all\nCtrl+Z    Undo\nCtrl+Shift+Z    Redo\nEsc    Cancel\nMouse wheel    Zoom\nPen    Fine selection") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { showShortcuts = false }) { Text("Close") } })
+    if (showPivot) PivotDialog(summary, { showPivot = false }, { mode ->
+        showPivot = false
+        runGL { NativeEngine.nativeSetPivotMode(mode.code) }
+    }) { coords ->
+        showPivot = false
+        checked("Pivot updated", "Cannot update pivot") { NativeEngine.nativeSetPivotPoint(coords[0], coords[1], coords[2]) }
+    }
     var showViews by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize().background(StudioColors.BgDeep)) {
         // Full-bleed OpenGL ES 3.2 Studio Viewport
@@ -474,30 +510,9 @@ fun EditorScreen(
                     showBackfaces = !showBackfaces
                     runGL(refreshSummary = false) { NativeEngine.nativeSetViewportFlags(showGrid, wireOverlay, showBackfaces) }
                 },
-                onExportGLB = {
-                    val exportName = summary.name
-                    toast("Exporting GLB…")
-                    scope.launch {
-                        val res = withContext(Dispatchers.IO) { repo.exportToFile(exportName, "glb") }
-                        if (res != null) { repo.shareExportedFile(res); toast("Exported GLB") } else toast("Export failed")
-                    }
-                },
-                onExportOBJ = {
-                    val exportName = summary.name
-                    toast("Exporting OBJ + MTL…")
-                    scope.launch {
-                        val res = withContext(Dispatchers.IO) { repo.exportToFile(exportName, "obj") }
-                        if (res != null) { repo.shareExportedFile(res); toast("Exported OBJ + MTL") } else toast("Export failed")
-                    }
-                },
-                onExportSTL = {
-                    val exportName = summary.name
-                    toast("Exporting Binary STL…")
-                    scope.launch {
-                        val res = withContext(Dispatchers.IO) { repo.exportToFile(exportName, "stl") }
-                        if (res != null) { repo.shareExportedFile(res); toast("Exported Binary STL") } else toast("Export failed")
-                    }
-                },
+                onExportGLB = { share("glb") },
+                onExportOBJ = { share("obj") },
+                onExportSTL = { share("stl") },
                 onImportModel = {
                     if (modalOp != null) toast("Confirm or cancel the preview first") else onImportModel()
                 },
@@ -694,10 +709,9 @@ fun EditorScreen(
                     onToggleVisible = { o -> runGL { NativeEngine.nativeSetObjectFlags(o.id, !o.visible, o.locked) } },
                     onToggleLocked = { o -> runGL { NativeEngine.nativeSetObjectFlags(o.id, o.visible, !o.locked) } },
                     onDuplicate = { id -> checked("Duplicated", "Cannot duplicate") { NativeEngine.nativeDuplicateObject(id) != 0 } },
-                    onDelete = { id -> runGL { NativeEngine.nativeDeleteObject(id) } },
+                    onDelete = { id -> checked("Object deleted", "Check locks and child transforms") { NativeEngine.nativeDeleteObject(id) } },
                     onMergePair = { pId, sId ->
-                        var ok = false
-                        runGL(onUiDone = { if (ok) toast("Joined objects") }) { ok = NativeEngine.nativeMergeObjects(pId, sId) }
+                        checked("Joined objects", "Check modifiers, locks and child transforms") { NativeEngine.nativeMergeObjects(pId, sId) }
                     },
                     onSetParent = { cId, pId ->
                         var ok = false
@@ -776,6 +790,10 @@ fun EditorScreen(
                     }
                 },
                 onFrameActive = { runGL(refreshSummary = false) { NativeEngine.nativeFrameActive() } },
+                onFrameAll = { runGL(refreshSummary = false) { NativeEngine.nativeFrameAll() } },
+                pivot = summary.pivotMode.label,
+                onPivot = { showPivot = true },
+                onShortcuts = { showShortcuts = true },
                 onExtrude = { startModalOp(ModalOpKind.Extrude) },
                 onInset = { startModalOp(ModalOpKind.Inset) },
                 onBevel = { startModalOp(ModalOpKind.Bevel) },
@@ -794,9 +812,7 @@ fun EditorScreen(
                 },
                 onAddPrimitive = { p ->
                     cancelModalOp()
-                    runGL(onUiDone = { toast("Added ${p.label}") }) {
-                        NativeEngine.nativeAddPrimitive(p.code)
-                    }
+                    checked("Added ${p.label}", "Could not add object") { NativeEngine.nativeAddPrimitive(p.code) != 0 }
                 },
                 onOpenOutliner = {
                     val next = !showOutliner

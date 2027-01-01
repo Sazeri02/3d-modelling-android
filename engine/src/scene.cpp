@@ -154,6 +154,11 @@ bool compensateChildren(Scene& scene, uint32_t id, const Mat4& change) {
 bool Scene::deleteObject(uint32_t id) {
     auto it = std::find_if(objects.begin(), objects.end(), [&](const SceneObject& o) { return o.id == id; });
     if (it == objects.end() || it->locked) return false;
+    for (const auto& obj : objects) {
+        if (!obj.locked) continue;
+        for (const auto& mod : obj.modifiers)
+            if (mod.booleanTargetObjectId == id) return false;
+    }
     if (!compensateChildren(*this, id, it->localMatrix())) return false;
     markObjectAndDependentsDirty(id);
 
@@ -191,12 +196,16 @@ uint32_t Scene::mergeObjects(uint32_t primaryId, uint32_t secondaryId) {
     Mat4 invA = worldMatrix(primaryId).inverse();
     Mat4 relB = invA * worldMatrix(secondaryId);
 
+    if (evalA.evaluationFailed || evalB.evaluationFailed) return 0;
     evalA.append(evalB, relB, 0);
+    // Deletion can fail when a locked child would move or inherit shear.
+    // Only commit the merged mesh after deletion succeeds and reacquire
+    // the primary because vector erasure can invalidate its address.
+    if (!deleteObject(secondaryId)) return 0;
+    a = findObject(primaryId);
     a->baseMesh = std::move(evalA);
     a->modifiers.clear();
-    a->markDirty();
-
-    deleteObject(secondaryId);
+    markObjectAndDependentsDirty(primaryId);
     activeObjectId = primaryId;
     return primaryId;
 }
@@ -229,6 +238,14 @@ uint32_t Scene::separateSelectedFaces(uint32_t objectId) {
         }
         uint32_t nfi = separated.addFace(nv, f.materialIndex, false);
         separated.faces[nfi].smooth = f.smooth;
+        separated.faces[nfi].corners = f.corners;
+        for (size_t i = 0; i < nv.size(); ++i) {
+            auto j = (i + 1) % nv.size();
+            EdgeKey source(f.verts[i], f.verts[j]), dest(nv[i], nv[j]);
+            if (src->baseMesh.sharpEdges.count(source)) separated.sharpEdges.insert(dest);
+            auto crease = src->baseMesh.edgeCreases.find(source);
+            if (crease != src->baseMesh.edgeCreases.end()) separated.edgeCreases[dest] = crease->second;
+        }
     }
     separated.recomputeNormals();
 
@@ -301,13 +318,10 @@ bool Scene::setObjectTransform(uint32_t id, const Vec3& pos, const Vec3& rotDeg,
     SceneObject* o = findObject(id);
     if (!o || o->locked) return false;
     if (!pos.isFinite() || !rotDeg.isFinite() || !scale.isFinite()) return false;
+    if (std::min({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)}) < 1e-3f) return false;
     o->position = pos;
     o->rotationDeg = rotDeg;
-    o->scale = {
-        std::fabs(scale.x) < 1e-3f ? 0.01f : scale.x,
-        std::fabs(scale.y) < 1e-3f ? 0.01f : scale.y,
-        std::fabs(scale.z) < 1e-3f ? 0.01f : scale.z
-    };
+    o->scale = scale;
     markObjectAndDependentsDirty(id, true);
     return true;
 }
@@ -356,12 +370,9 @@ bool Scene::applyTransforms(uint32_t objectId) {
     for (auto& v : o->baseMesh.vertices) {
         v.pos = bake.transformPoint(v.pos);
     }
-    if (flipWinding) {
-        for (auto& f : o->baseMesh.faces) {
-            std::reverse(f.verts.begin(), f.verts.end());
-        }
-        o->baseMesh.markTopologyDirty();
-    }
+    const Mat4 normals = bake.inverse().transpose();
+    for (auto& f : o->baseMesh.faces) f.transformCorners(bake, normals, flipWinding);
+    if (flipWinding) o->baseMesh.markTopologyDirty();
     o->baseMesh.recomputeNormals();
     o->rotationDeg = {0.0f, 0.0f, 0.0f};
     o->scale = {1.0f, 1.0f, 1.0f};
@@ -494,10 +505,9 @@ bool Scene::applyModifier(uint32_t objectId, uint32_t modId) {
                 Mat4 toLocal = worldMatrix(objectId).inverse() * worldMatrix(mod.booleanTargetObjectId);
                 bool flipW = (toLocal.determinant3x3() < 0.0f);
                 for (auto& v : targetLocal.vertices) v.pos = toLocal.transformPoint(v.pos);
-                if (flipW) {
-                    for (auto& f : targetLocal.faces) std::reverse(f.verts.begin(), f.verts.end());
-                    targetLocal.markTopologyDirty();
-                }
+                const Mat4 normals = toLocal.inverse().transpose();
+                for (auto& f : targetLocal.faces) f.transformCorners(toLocal, normals, flipW);
+                if (flipW) targetLocal.markTopologyDirty();
                 targetLocal.recomputeNormals();
                 targetPtr = &targetLocal;
             }
@@ -573,10 +583,9 @@ const Mesh& Scene::ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uin
                 Mat4 toLocal = worldMatrix(objectId).inverse() * worldMatrix(mod.booleanTargetObjectId);
                 bool flipW = (toLocal.determinant3x3() < 0.0f);
                 for (auto& v : rawTarget.vertices) v.pos = toLocal.transformPoint(v.pos);
-                if (flipW) {
-                    for (auto& f : rawTarget.faces) std::reverse(f.verts.begin(), f.verts.end());
-                    rawTarget.markTopologyDirty();
-                }
+                const Mat4 normals = toLocal.inverse().transpose();
+                for (auto& f : rawTarget.faces) f.transformCorners(toLocal, normals, flipW);
+                if (flipW) rawTarget.markTopologyDirty();
                 rawTarget.recomputeNormals();
                 targetLocal = std::move(rawTarget);
                 targetPtr = &targetLocal;
@@ -864,10 +873,9 @@ bool Scene::updateModalOpSession(float primaryValue, float secondaryValue, int i
                           session.opType == ModalOpType::Poke;
     auto convert = [&](const Mat4& m) {
         for (auto& v : obj->baseMesh.vertices) v.pos = m.transformPoint(v.pos);
-        if (m.determinant3x3() < 0) {
-            for (auto& f : obj->baseMesh.faces) std::reverse(f.verts.begin(), f.verts.end());
-            obj->baseMesh.markTopologyDirty();
-        }
+        const Mat4 normals = m.inverse().transpose();
+        for (auto& f : obj->baseMesh.faces) f.transformCorners(m, normals, m.determinant3x3() < 0);
+        if (m.determinant3x3() < 0) obj->baseMesh.markTopologyDirty();
         obj->baseMesh.recomputeNormals();
     };
     if (physical) convert(worldMatrix(obj->id));

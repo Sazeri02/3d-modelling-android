@@ -71,6 +71,8 @@ struct Face {
     bool smooth = false;
     bool selected = false;
     std::vector<Corner> corners;
+    void reverseWinding(bool invertNormals = true);
+    void transformCorners(const Mat4& matrix, const Mat4& normalMatrix, bool reflected);
     uint32_t sourceFaceId = UINT32_MAX; // tracks provenance through modifiers for selection highlight
 };
 
@@ -191,7 +193,7 @@ public:
 
     // Validation, diagnostics, and auto-repair
     bool isValid() const;
-    MeshDiagnostics diagnose() const;
+    MeshDiagnostics diagnose(const Mat4* world = nullptr) const;
     uint32_t repair();
 
     // Metric properties

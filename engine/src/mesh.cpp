@@ -617,11 +617,16 @@ void Mesh::compact() {
     for (auto& f : faces) {
         std::vector<uint32_t> cleaned;
         cleaned.reserve(f.verts.size());
-        for (uint32_t vi : f.verts) {
+        const bool hasCorners = f.corners.size() == f.verts.size();
+        for (size_t k = 0; k < f.verts.size(); ++k) {
+            auto vi = f.verts[k];
             if (vi >= vertices.size()) { cleaned.clear(); break; }
-            if (cleaned.empty() || cleaned.back() != vi) cleaned.push_back(vi);
+            if (!cleaned.empty() && cleaned.back() == vi) continue;
+            if (hasCorners) f.corners[cleaned.size()] = f.corners[k];
+            cleaned.push_back(vi);
         }
         if (cleaned.size() >= 2 && cleaned.front() == cleaned.back()) cleaned.pop_back();
+        f.corners.resize(hasCorners ? cleaned.size() : 0);
         f.verts = std::move(cleaned);
     }
 
@@ -695,7 +700,7 @@ bool Mesh::isValid() const {
     return true;
 }
 
-MeshDiagnostics Mesh::diagnose() const {
+MeshDiagnostics Mesh::diagnose(const Mat4* world) const {
     MeshDiagnostics d;
     d.valid = !evaluationFailed;
     d.vertexCount = static_cast<uint32_t>(vertices.size());
@@ -775,8 +780,14 @@ MeshDiagnostics Mesh::diagnose() const {
     auto triangles = triangulate();
     if (triangles.size() != d.triangleCount) d.valid = false;
     for (const auto& t : triangles) {
-        const Vec3 a=vertices[t.v0].pos, b=vertices[t.v1].pos, c=vertices[t.v2].pos;
-        Vec3 normal=(b-a).cross(c-a);
+        Vec3 a = vertices[t.v0].pos;
+        Vec3 u = vertices[t.v1].pos - a, v = vertices[t.v2].pos - a;
+        if (world) {
+            a = world->transformVector(a - vertices.front().pos);
+            u = world->transformVector(u);
+            v = world->transformVector(v);
+        }
+        Vec3 normal = u.cross(v);
         if (!(normal.lengthSq()>0)) ++d.degenerateFaceCount;
         area += normal.length() * .5;
         volume += a.dot(normal) / 6.0;
@@ -825,6 +836,26 @@ float Mesh::signedVolume() const {
     return static_cast<float>(vol);
 }
 
+void Face::reverseWinding(bool invertNormals) {
+    std::reverse(verts.begin(), verts.end());
+    std::reverse(corners.begin(), corners.end());
+    if (invertNormals) {
+        for (auto& c : corners) {
+            c.normal = -c.normal;
+            c.tangent.w = -c.tangent.w;
+        }
+    }
+}
+
+void Face::transformCorners(const Mat4& matrix, const Mat4& normalMatrix, bool reflected) {
+    for (auto& c : corners) {
+        c.normal = normalMatrix.transformVector(c.normal).normalized({0,0,0});
+        Vec3 t = matrix.transformVector({c.tangent.x, c.tangent.y, c.tangent.z}).normalized({0,0,0});
+        c.tangent = {t.x, t.y, t.z, reflected ? -c.tangent.w : c.tangent.w};
+    }
+    if (reflected) reverseWinding(false);
+}
+
 void Mesh::append(const Mesh& other, const Mat4& xform, uint32_t materialOffset) {
     uint32_t baseV = static_cast<uint32_t>(vertices.size());
     vertices.reserve(vertices.size() + other.vertices.size());
@@ -839,18 +870,13 @@ void Mesh::append(const Mesh& other, const Mat4& xform, uint32_t materialOffset)
         nv.selected = false;
         vertices.push_back(nv);
     }
+    const Mat4 normals = xform.inverse().transpose();
     for (const auto& f : other.faces) {
-        Face nf;
-        nf.verts.reserve(f.verts.size());
-        if (flipWinding) {
-            for (auto it = f.verts.rbegin(); it != f.verts.rend(); ++it) nf.verts.push_back(baseV + *it);
-        } else {
-            for (uint32_t vi : f.verts) nf.verts.push_back(baseV + vi);
-        }
-        nf.materialIndex = f.materialIndex + materialOffset;
-        nf.smooth = f.smooth;
+        Face nf = f;
+        for (auto& vi : nf.verts) vi += baseV;
+        nf.transformCorners(xform, normals, flipWinding);
+        nf.materialIndex += materialOffset;
         nf.selected = false;
-        nf.sourceFaceId = f.sourceFaceId;
         faces.push_back(std::move(nf));
     }
     for (const auto& ek : other.sharpEdges) {

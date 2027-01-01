@@ -42,14 +42,14 @@ import com.sazeri.thumbmesh.ui.theme.StudioColors
 fun NumericPill(
     label: String,
     valueText: String,
+    modifier: Modifier = Modifier,
     modalOp: ModalOpState? = null,
     onScrubStart: () -> Unit,
     onScrubDelta: (Float) -> Unit,
     onCommitExact: (Float) -> Unit,
     onUpdateModalParam: ((ModalOpState) -> Unit)? = null,
     onConfirmModal: (() -> Unit)? = null,
-    onCancelModal: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onCancelModal: (() -> Unit)? = null
 ) {
     val currentScrub by androidx.compose.runtime.rememberUpdatedState(onScrubDelta)
     val currentStart by androidx.compose.runtime.rememberUpdatedState(onScrubStart)

@@ -54,6 +54,7 @@ class GestureController(
     private var initialMidY = 0f
     private var initialDistance = 0f
     private var moved = false
+    val awaitingHold get() = !moved && !multiTouchSession && !longPressFired && maxPointerCount == 1
     private var longPressFired = false
     private var transforming = false
     private var boxSelecting = false

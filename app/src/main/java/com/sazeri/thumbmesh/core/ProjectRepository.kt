@@ -12,6 +12,7 @@ class ProjectRepository(private val context: Context) {
     private val exportsDir: File = File(context.cacheDir, "exports").apply { mkdirs() }
 
     private val owner = Any()
+    private var savedRevision = Long.MIN_VALUE
     private val trash = File(context.filesDir, "trash")
     private val backup = File(context.filesDir, "previous")
 
@@ -81,7 +82,13 @@ class ProjectRepository(private val context: Context) {
     fun saveCurrent(fileName: String): Boolean = synchronized(documents) {
         if (activeOwner !== owner || activeFile != fileName) return false
         val file = projectFile(fileName)
-        preserve(file) && NativeEngine.nativeSaveProject(file.absolutePath)
+        // Duplicate lifecycle callbacks must not rotate the only good backup.
+        // Sample before saving so an edit racing serialization is retried.
+        val revision = NativeEngine.nativeDocumentRevision()
+        if (file.isFile && savedRevision == revision) return true
+        if (!preserve(file) || !NativeEngine.nativeSaveProject(file.absolutePath)) return false
+        savedRevision = revision
+        true
     }
 
     fun loadProject(fileName: String): Boolean = synchronized(documents) {
@@ -92,6 +99,7 @@ class ProjectRepository(private val context: Context) {
         }
         activeOwner = owner
         activeFile = fileName
+        savedRevision = NativeEngine.nativeDocumentRevision()
         true
     }
 
@@ -213,7 +221,8 @@ class ProjectRepository(private val context: Context) {
     data class ExportResult(val file: File, val ext: String, val safeBaseName: String)
 
     /** Performs CPU/native 3D serialization to app cache; safe to call on Dispatchers.IO. */
-    fun exportToFile(title: String, format: String): ExportResult? {
+    fun exportToFile(fileName: String, title: String, format: String): ExportResult? = synchronized(documents) {
+        if (activeOwner !== owner || activeFile != fileName) return null
         val safe = sanitizeFileName(title).removeSuffix(".tmesh").ifBlank { "thumbmesh_model" } + "_" + java.util.UUID.randomUUID().toString().take(8)
         val ext = when {
             format.equals("obj", true) -> "obj"
@@ -267,12 +276,6 @@ class ProjectRepository(private val context: Context) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Export ${ext.uppercase()}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-
-    fun exportAndShare(title: String, format: String): Boolean {
-        val exported = exportToFile(title, format) ?: return false
-        shareExportedFile(exported)
-        return true
     }
 
     companion object {

@@ -142,6 +142,21 @@ static void dependencies() {
         REQUIRE(tree.setParent(i, i - 1, false));
     }
     REQUIRE(!tree.setParent(1, 65, false));
+    Scene invalid = tree;
+    invalid.findObject(1)->parentId = 65;
+    REQUIRE(!io::saveProject(invalid, "cycle.tmesh"));
+
+    Scene merge;
+    auto second = merge.addPrimitive(PrimitiveType::Cube, "Second");
+    auto third = merge.addPrimitive(PrimitiveType::Cube, "Third");
+    REQUIRE(merge.setParent(third, 1, false));
+    merge.findObject(third)->locked = true;
+    REQUIRE(!merge.mergeObjects(second, 1));
+    REQUIRE(merge.objects.size() == 3 && merge.findObject(second)->baseMesh.faces.size() == 6);
+    merge.findObject(third)->locked = false;
+    REQUIRE(merge.mergeObjects(second, 1) == second);
+    REQUIRE(merge.objects.size() == 2 && merge.findObject(second)->baseMesh.faces.size() == 12);
+    REQUIRE(!merge.setObjectTransform(second, {}, {}, {1,0,1}));
     REQUIRE(std::abs(tree.worldMatrix(65).transformPoint({}).x - 64) < 1e-4);
 }
 
@@ -180,6 +195,28 @@ static void exchange() {
     REQUIRE(io::importGLB("seams.glb", t, false));
     REQUIRE(t.activeObject()->baseMesh.vertices.size() == 8);
     REQUIRE(t.activeObject()->baseMesh.buildSplitRenderMesh().vertices.size() == 24);
+    auto &face = mesh.faces.front();
+    face.corners.front().normal = {1,0,0};
+    face.corners.front().tangent = {0,1,0,1};
+    Mesh merged;
+    merged.append(mesh, Mat4::scale({-2,1,1}), 0);
+    auto &mirrored = merged.faces.front();
+    REQUIRE(mirrored.verts.back() == face.verts.front());
+    REQUIRE(mirrored.corners.size() == face.verts.size());
+    REQUIRE(mirrored.corners.back().normal.x == -1);
+    REQUIRE(mirrored.corners.back().tangent.w == -1);
+    REQUIRE(mirrored.corners.back().uv.x == face.corners.front().uv.x);
+    mirrored.reverseWinding();
+    REQUIRE(mirrored.corners.front().normal.x == 1);
+    REQUIRE(mirrored.corners.front().tangent.w == 1);
+
+    Scene bounded;
+    bounded.evaluationBudgetBytes = 1024;
+    auto id = bounded.addModifier(1, ModifierType::Array);
+    REQUIRE(bounded.ensureEvaluated(1).evaluationFailed);
+    REQUIRE(!bounded.applyModifier(1, id));
+    REQUIRE(bounded.activeObject()->modifiers.size() == 1);
+    REQUIRE(bounded.activeObject()->baseMesh.faces.size() == 6);
     auto m = makeCube();
     std::reverse(m.faces[0].verts.begin(), m.faces[0].verts.end());
     m.markTopologyDirty();

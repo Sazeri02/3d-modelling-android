@@ -29,6 +29,7 @@ class DocumentTest {
         assertEquals(2, repo.listProjects().count { it.title == title })
         assertFalse(repo.saveCurrent(first))
         assertTrue(repo.loadProject(first))
+        assertEquals(title, N.getSummary().name)
         val before = N.getSummary().revision
         N.nativeUpdateMaterial(0, .1f, .2f, .3f, .4f, .5f)
         assertTrue(N.getSummary().revision > before)
@@ -54,8 +55,63 @@ class DocumentTest {
         assertEquals("New title", N.getSummary().name)
     }
 
+    @Test fun pivotSurvivesSaveAndUndo() {
+        val file = requireNotNull(repo.createProject("Pivot", 0))
+        assertTrue(N.nativeSetPivotPoint(-1.25f, 2f, 3f))
+        assertTrue(repo.saveCurrent(file))
+        assertTrue(repo.loadProject(file))
+        assertEquals(PivotMode.Cursor3D, N.getSummary().pivotMode)
+        assertEquals(listOf(-1.25f, 2f, 3f), N.getSummary().pivotCoordinates)
+        assertTrue(N.nativeUndo())
+        assertEquals(PivotMode.MedianPoint, N.getSummary().pivotMode)
+        assertTrue(N.nativeRedo())
+        assertEquals(PivotMode.Cursor3D, N.getSummary().pivotMode)
+    }
+
+    @Test fun previousGenerationSurvivesDuplicateSave() {
+        val file = requireNotNull(repo.createProject("Recover", 0))
+        val original = N.getSummary().materials.first().r
+        N.nativeUpdateMaterial(0, .123f, .2f, .3f, .4f, .5f)
+        repeat(3) { assertTrue(repo.saveCurrent(file)) }
+        assertNotNull(repo.recover(file))
+        assertEquals(original, N.getSummary().materials.first().r, .001f)
+        assertTrue(repo.loadProject(file))
+        assertEquals(.123f, N.getSummary().materials.first().r, .001f)
+    }
+
+    @Test fun companionImportAndPortableHistory() {
+        val folder = File(target.cacheDir, "exports/" + root.name).apply { mkdirs() }
+        fun uri(name: String, data: String) = androidx.core.content.FileProvider.getUriForFile(
+            target, target.packageName + ".fileprovider", File(folder, name).apply { writeText(data) })
+        try {
+            val file = requireNotNull(repo.createProject("Portable", 0))
+            val obj = uri("sample.obj", "mtllib shade.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Rouge\nf 1 2 3\n")
+            val mtl = uri("shade.mtl", "newmtl Rouge\nKd 1 0 0\n")
+            val count = N.getSummary().objects.size
+            assertFalse(repo.importSelection(file, listOf(obj)))
+            assertEquals(count, N.getSummary().objects.size)
+            assertTrue(repo.importSelection(file, listOf(mtl, obj)))
+            assertEquals(count + 1, N.getSummary().objects.size)
+            assertTrue(N.getSummary().materials.any { it.name == "Rouge" && it.g == 0f })
+            assertTrue(repo.saveCurrent(file))
+            val backup = uri("portable.tmesh", "")
+            assertTrue(repo.writeBackup(file, backup))
+            val copy = requireNotNull(repo.restoreBackup(backup))
+            assertNotEquals(file, copy.fileName)
+            assertTrue(repo.loadProject(copy.fileName))
+            assertEquals(count + 1, N.getSummary().objects.size)
+            assertTrue(N.nativeUndo())
+            assertEquals(count, N.getSummary().objects.size)
+            assertTrue(N.nativeRedo())
+            assertEquals(count + 1, N.getSummary().objects.size)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun saveDuringPreviewAndExactTransforms() {
         val file = requireNotNull(repo.createProject("Preview", 0))
+        N.nativeUpdateMaterial(0, .2f, .2f, .2f, .4f, .5f)
         assertTrue(N.nativeBeginSession(4,0))
         assertTrue(N.nativeUpdateModalOp(.4f, 0f, 0, false, 0))
         assertEquals(10, N.getSummary().activeObject?.faces)

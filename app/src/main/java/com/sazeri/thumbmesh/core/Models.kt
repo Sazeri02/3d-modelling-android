@@ -240,6 +240,7 @@ data class SceneSummary(
     val undoLabel: String = "",
     val redoLabel: String = "",
     val orthographic: Boolean = false,
+    val pivotCoordinates: List<Float> = listOf(0f,0f,0f),
     val pivotMode: PivotMode = PivotMode.MedianPoint,
     val orientation: TransformOrientation = TransformOrientation.World,
     val selectedCount: Int = 0,
@@ -263,6 +264,7 @@ data class SceneSummary(
             var undoLabel = ""
             var redoLabel = ""
             var ortho = false
+            var coordinates = listOf(0f,0f,0f)
             var pivot = PivotMode.MedianPoint
             var orient = TransformOrientation.World
             var revision = 0L
@@ -294,6 +296,7 @@ data class SceneSummary(
                             undoLabel = decode(p[8])
                             redoLabel = decode(p[9])
                             ortho = p[10] == "1"
+                            coordinates = (17..19).map { p.getOrNull(it)?.toFloatOrNull() ?: 0f }
                             pivot = PivotMode.fromCode(p[11].toIntOrNull() ?: 0)
                             orient = TransformOrientation.fromCode(p[12].toIntOrNull() ?: 0)
                             revision = p.getOrNull(14)?.toLongOrNull() ?: 0
@@ -389,6 +392,7 @@ data class SceneSummary(
                 undoLabel = undoLabel,
                 redoLabel = redoLabel,
                 orthographic = ortho,
+                pivotCoordinates = coordinates,
                 pivotMode = pivot,
                 orientation = orient,
                 selectedCount = selCount,

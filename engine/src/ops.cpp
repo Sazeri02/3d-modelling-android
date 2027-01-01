@@ -2095,7 +2095,7 @@ OpResult bisectMesh(
                 Vec3 capN = mesh.computeFaceNormal(fi);
                 Vec3 desiredN = clearOuter ? pn : -pn;
                 if (capN.dot(desiredN) < 0.0f) {
-                    std::reverse(mesh.faces[fi].verts.begin(), mesh.faces[fi].verts.end());
+                    mesh.faces[fi].reverseWinding();
                 }
             }
         }
@@ -2390,7 +2390,7 @@ OpResult flipNormals(Mesh& mesh) {
     bool anySel = mesh.selectedFaceCount() > 0;
     for (auto& f : mesh.faces) {
         if (!anySel || f.selected) {
-            std::reverse(f.verts.begin(), f.verts.end());
+            f.reverseWinding();
             ++count;
         }
     }
@@ -2440,7 +2440,7 @@ OpResult recalculateNormalsOutside(Mesh& mesh) {
                 if (visited[nfi]) continue;
                 // Adjacent consistent faces MUST traverse shared edge in OPPOSITE directions!
                 if (edgeDirInFace(nfi, u, v) == +1) {
-                    std::reverse(mesh.faces[nfi].verts.begin(), mesh.faces[nfi].verts.end());
+                    mesh.faces[nfi].reverseWinding();
                     ++flippedCount;
                 }
                 visited[nfi] = true;
@@ -2484,7 +2484,7 @@ OpResult recalculateNormalsOutside(Mesh& mesh) {
         }
         if (cavity ? compVol > 0 : compVol < 0) {
             for (uint32_t fi : component) {
-                std::reverse(mesh.faces[fi].verts.begin(), mesh.faces[fi].verts.end());
+                mesh.faces[fi].reverseWinding();
             }
             flippedCount += static_cast<uint32_t>(component.size());
         }

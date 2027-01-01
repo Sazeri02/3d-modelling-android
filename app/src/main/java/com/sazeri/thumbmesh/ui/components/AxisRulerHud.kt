@@ -153,7 +153,7 @@ fun AxisRulerHud(
                         .clip(CircleShape)
                         .background(
                             when {
-                                diagnostics.watertight -> StudioColors.AccentGreen
+                                diagnostics.watertight -> StudioColors.TextMuted
                                 diagnostics.manifold -> StudioColors.AccentAmber
                                 else -> StudioColors.AccentRed
                             }

@@ -292,13 +292,28 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetSnapConfig(JNIEnv*, jobject
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetPivotMode(JNIEnv*, jobject, jint mode) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    g_scene.pivotMode = static_cast<PivotMode>(std::clamp<int>(mode, 0, 3));
+    if (g_scene.session.active || mode < 0 || mode > 3 || int(g_scene.pivotMode) == mode) return;
+    g_scene.pivotMode = static_cast<PivotMode>(mode);
+    checkpoint("Pivot");
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetPivotPoint(JNIEnv*, jobject, jfloat x, jfloat y, jfloat z) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    Vec3 point{x,y,z};
+    if (g_scene.session.active || !point.isFinite()) return JNI_FALSE;
+    g_scene.cursor3D = point;
+    g_scene.pivotMode = PivotMode::Cursor3D;
+    checkpoint("Set pivot point");
+    return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetOrientationMode(JNIEnv*, jobject, jint mode) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    g_scene.transformOrientation = static_cast<TransformOrientation>(std::clamp<int>(mode, 0, 2));
+    if (g_scene.session.active || mode < 0 || mode > 2 || int(g_scene.transformOrientation) == mode) return;
+    g_scene.transformOrientation = static_cast<TransformOrientation>(mode);
+    checkpoint("Orientation");
 }
 
 JNIEXPORT void JNICALL
@@ -1427,15 +1442,15 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
        << (g_history.canRedo() ? 1 : 0) << "|" << escapeField(g_history.undoLabel()) << "|"
        << escapeField(g_history.redoLabel()) << "|" << (g_renderer.camera.orthographic ? 1 : 0) << "|"
        << static_cast<int>(g_scene.pivotMode) << "|" << static_cast<int>(g_scene.transformOrientation) << "|"
-       << selCount << "|" << g_revision << "|" << g_historyDiscarded << "|" << failed << "\n";
+       << selCount << "|" << g_revision << "|" << g_historyDiscarded << "|" << failed
+       << "|" << g_scene.cursor3D.x << "|" << g_scene.cursor3D.y << "|" << g_scene.cursor3D.z << "\n";
 
     if (const auto* active = g_scene.activeObject()) {
-        Mesh worldMesh;
         const Mesh& evaluated = g_scene.ensureEvaluated(active->id);
-        worldMesh.append(evaluated, g_scene.worldMatrix(active->id), 0);
-        worldMesh.evaluationFailed = evaluated.evaluationFailed;
-        MeshDiagnostics d = worldMesh.diagnose();
-        auto bounds = worldMesh.bounds();
+        const Mat4 world = g_scene.worldMatrix(active->id);
+        MeshDiagnostics d = evaluated.diagnose(&world);
+        AABB bounds;
+        for (const auto& vertex : evaluated.vertices) bounds.expand(world.transformPoint(vertex.pos));
         Vec3 size = bounds.valid() ? bounds.size() : Vec3{};
         ss << "DIAG|" << (d.watertight ? 1 : 0) << "|" << (d.manifold ? 1 : 0) << "|"
            << d.quadCount << "|" << d.ngonCount << "|" << d.boundaryEdgeCount << "|"
@@ -1503,6 +1518,12 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
 
 // --- File I/O ---
 
+JNIEXPORT jlong JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeDocumentRevision(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return static_cast<jlong>(g_revision);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSaveProject(JNIEnv* env, jobject, jstring path) {
     std::lock_guard<std::mutex> writing(g_fileMutex);
@@ -1550,18 +1571,21 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeLoadProject(JNIEnv* env, jobje
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeExportGLB(JNIEnv* env, jobject, jstring path) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     return io::exportGLB(g_scene, jstrToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeExportOBJ(JNIEnv* env, jobject, jstring path) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     return io::exportOBJ(g_scene, jstrToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeExportSTL(JNIEnv* env, jobject, jstring path, jboolean binary) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     return io::exportSTL(g_scene, jstrToStd(env, path), binary) ? JNI_TRUE : JNI_FALSE;
 }
 

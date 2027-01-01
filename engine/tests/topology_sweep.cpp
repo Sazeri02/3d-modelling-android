@@ -141,7 +141,8 @@ int main() {
             g.add(m, r.ok, "edge=" + to_string(e));
         }
         g.print(string("loopcut ") + names[i]);
-        if (i != 4 && i != 7 && i != 9 && g.rejected == g.n)
+        constexpr int maxRejected[] = {0,0,40,0,32,0,0,480,32,4,0};
+        if (g.rejected > maxRejected[i])
             return 1;
     }
     for (int segments : {1, 2, 3, 6}) {
@@ -156,6 +157,7 @@ int main() {
             auto r = ops::bevelEdges(m, .08f, segments, .5f);
             g.add(m, r.ok, "mask=" + to_string(mask));
         }
+        if (g.rejected) return 1;
         g.print("cube bevel segs=" + to_string(segments));
     }
     for (int i = 0; i <= 10; ++i) {
@@ -176,6 +178,8 @@ int main() {
             auto r = ops::bevelVertices(m, .025f);
             bv.add(m, r.ok, "v=" + to_string(j));
         }
+        constexpr int maxRejected[] = {0,0,1,0,0,29,0,24,1,0,0};
+        if (be.rejected > maxRejected[i] || bv.rejected) return 1;
         be.print(string("edge bevel ") + names[i]);
         bv.print(string("vertex bevel ") + names[i]);
     }
@@ -189,6 +193,7 @@ int main() {
                             : ops::insetFaces(m, .2f, 0, op == 4);
             g.add(m, r.ok, "mask=" + to_string(mask));
         }
+        if (g.rejected > (op == 0 ? 19 : 0)) return 1;
         g.print("cube face op=" + to_string(op));
     }
     for (int i : {0, 2, 3, 4, 5, 6, 7, 8, 9, 10}) {

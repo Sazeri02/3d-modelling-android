@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">ThumbMesh</string>
     <string name="viewport">Model viewport. Activate to select the next element. Scroll backward for the previous one.</string>
-    <string name="element_index">%1$s %2$d selected</string>
+    <string name="element_index">Selected %1$s %2$d</string>
     <string name="project_backup">Back up</string>
     <string name="restore_backup">Restore backup</string>
     <string name="undo_trash">Undo trash</string>

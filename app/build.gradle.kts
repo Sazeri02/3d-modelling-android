@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -83,4 +85,23 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
+}
+
+// Inventory the exact runtime artifacts selected by Gradle, including transitives.
+tasks.register("releaseInventory") {
+    val runtime = configurations.named("releaseRuntimeClasspath")
+    val report = layout.buildDirectory.file("reports/release-dependencies.tsv")
+    inputs.files(runtime)
+    outputs.file(report)
+    doLast {
+        val entries = runtime.get().resolvedConfiguration.resolvedArtifacts.map { artifact ->
+            val digest = MessageDigest.getInstance("SHA-256").digest(artifact.file.readBytes())
+            val checksum = digest.joinToString("") { "%02x".format(it) }
+            "${artifact.moduleVersion.id}\t${artifact.file.name}\t$checksum"
+        }.sorted()
+        report.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText("module\tartifact\tsha256\n" + entries.joinToString("\n", postfix = "\n"))
+        }
+    }
 }

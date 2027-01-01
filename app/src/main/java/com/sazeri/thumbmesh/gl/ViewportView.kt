@@ -45,7 +45,7 @@ class ViewportView(
     private var holdY = 0f
     private var sequence = 0L
     private val fireHold = Runnable {
-        if (!modalOpActive) handleGesture(gesture.onMoveSingle(
+        if (!modalOpActive && gesture.awaitingHold) handleGesture(gesture.onMoveSingle(
             holdX, holdY, android.os.SystemClock.uptimeMillis(), activeTool, selectMode, snapSettings.enabled
         ))
     }
@@ -146,15 +146,20 @@ class ViewportView(
     }
 
     private fun step(delta: Int) {
+        if (modalOpActive) return
         runOnGLAndRender {
             val index = NativeEngine.nativeStepSelection(delta)
             if (index >= 0) post { announceForAccessibility(context.getString(R.string.element_index, selectMode.name, index + 1)) }
         }
     }
 
+    private var tap: GestureController.Output.PickTap? = null
+
     override fun performClick(): Boolean {
         super.performClick()
-        step(1)
+        val pick = tap
+        tap = null
+        if (pick != null) handleGesture(pick) else if (!modalOpActive) step(1)
         return true
     }
 
@@ -175,6 +180,7 @@ class ViewportView(
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when {
             keyCode == KeyEvent.KEYCODE_ESCAPE -> if (modalOpActive) onModalCancel() else handleGesture(GestureController.Output.CancelTransform)
+            modalOpActive -> return super.onKeyDown(keyCode, event)
             keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> performClick()
             keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> step(-1)
             event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_Z ->
@@ -287,7 +293,10 @@ class ViewportView(
                         snapSettings.enabled, modalOpActive = modalOpActive))
                 }
                 val result = gesture.onUp(event.x, event.y, event.eventTime, selectMode)
-                if (!modalOpActive) handleGesture(result)
+                if (!modalOpActive && result is GestureController.Output.PickTap) {
+                    tap = result
+                    performClick()
+                } else if (!modalOpActive) handleGesture(result)
             }
         }
         return true
@@ -331,7 +340,7 @@ class ViewportView(
             is GestureController.Output.TransformDrag -> {
                 val token = sequence
                 val fallbackAxis = axisLock.code
-                queueEvent {
+                preview {
                     val ax = if (activeGizmoAxisOverride >= 0) activeGizmoAxisOverride else fallbackAxis
                     val readout = NativeEngine.nativeUpdateScreenTransform(output.totalDx, output.totalDy, ax)
                     requestRender()
@@ -371,6 +380,7 @@ class ViewportView(
             }
 
             GestureController.Output.CancelTransform -> {
+                pending.set(null)
                 sequence++
                 onLiveValue(null)
                 queueEvent {
@@ -382,6 +392,7 @@ class ViewportView(
                 }
             }
             GestureController.Output.CommitTransform -> {
+                pending.set(null)
                 sequence++
                 onLiveValue(null)
                 val restoreAxis = axisLock.code

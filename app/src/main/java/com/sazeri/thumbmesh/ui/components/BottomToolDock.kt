@@ -69,6 +69,10 @@ fun BottomToolDock(
     onCycleAxis: () -> Unit,
     onCycleOrientation: () -> Unit,
     onFrameActive: () -> Unit,
+    onFrameAll: () -> Unit,
+    pivot: String,
+    onPivot: () -> Unit,
+    onShortcuts: () -> Unit,
     onExtrude: () -> Unit,
     onInset: () -> Unit,
     onBevel: () -> Unit,
@@ -187,6 +191,13 @@ fun BottomToolDock(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Frame", tint = StudioColors.TextPrimary, modifier = Modifier.size(17.dp))
+            }
+            listOf("Frame all" to onFrameAll, "Pivot · $pivot" to onPivot, "Shortcuts" to onShortcuts).forEach { (label, action) ->
+                Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(10.dp)).background(StudioColors.SurfaceElevated)
+                    .clickable(onClick = action).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                    Text(label, color = StudioColors.TextPrimary, fontSize = 12.sp, maxLines = 1)
+                }
             }
         }
 
