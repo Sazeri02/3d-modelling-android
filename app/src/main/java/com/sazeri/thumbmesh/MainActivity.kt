@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.sazeri.thumbmesh.core.NativeEngine
@@ -19,7 +20,9 @@ import com.sazeri.thumbmesh.core.SceneSummary
 import com.sazeri.thumbmesh.ui.EditorScreen
 import com.sazeri.thumbmesh.ui.GalleryScreen
 import com.sazeri.thumbmesh.ui.theme.ThumbMeshTheme
-import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -29,6 +32,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             ThumbMeshTheme {
                 val context = LocalContext.current
+                val scope = rememberCoroutineScope()
                 val repo = remember { ProjectRepository(context) }
 
                 var inGallery by remember { mutableStateOf(false) }
@@ -41,33 +45,37 @@ class MainActivity : ComponentActivity() {
                     projects = repo.listProjects()
                 }
 
-                // SAF file picker for importing external .glb / .obj models
+                // Async SAF file picker for importing external .glb / .gltf / .obj / .stl models
                 val importLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri: Uri? ->
                     if (uri != null) {
-                        val tmp = File(context.cacheDir, "import_temp.glb")
-                        val nameGuess = uri.lastPathSegment?.lowercase() ?: ""
-                        val target = if (nameGuess.endsWith(".obj")) File(context.cacheDir, "import_temp.obj") else tmp
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            target.outputStream().use { out -> input.copyTo(out) }
-                        }
-                        if (NativeEngine.nativeImportModel(target.absolutePath, append = true)) {
-                            inGallery = false
-                            refresh()
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                val staged = repo.stageImportUri(uri) ?: return@withContext false
+                                val imported = NativeEngine.nativeImportModel(staged.absolutePath, append = true)
+                                staged.delete()
+                                imported
+                            }
+                            if (ok) {
+                                inGallery = false
+                                refresh()
+                            }
                         }
                     }
                 }
 
                 LaunchedEffect(Unit) {
-                    val existing = repo.listProjects()
-                    if (existing.isNotEmpty()) {
-                        currentFileName = existing.first().fileName
-                        repo.loadProject(currentFileName)
-                    } else {
-                        NativeEngine.nativeNewProject("Hero Prop")
-                        currentFileName = repo.createNewFileName("Hero Prop")
-                        repo.saveCurrent(currentFileName)
+                    withContext(Dispatchers.IO) {
+                        val existing = repo.listProjects()
+                        if (existing.isNotEmpty()) {
+                            currentFileName = existing.first().fileName
+                            repo.loadProject(currentFileName)
+                        } else {
+                            NativeEngine.nativeNewProject("Hero Prop")
+                            currentFileName = repo.createNewFileName("Hero Prop")
+                            repo.saveCurrent(currentFileName)
+                        }
                     }
                     refresh()
                 }
@@ -75,27 +83,53 @@ class MainActivity : ComponentActivity() {
                 if (inGallery) {
                     GalleryScreen(
                         projects = projects,
-                        onCreateNew = { title ->
-                            NativeEngine.nativeNewProject(title)
-                            currentFileName = repo.createNewFileName(title)
-                            repo.saveCurrent(currentFileName)
-                            inGallery = false
-                            refresh()
-                        },
-                        onOpenProject = { meta ->
-                            if (repo.loadProject(meta.fileName)) {
-                                currentFileName = meta.fileName
+                        onCreateNew = { title, templateId ->
+                            scope.launch {
+                                val fileName = withContext(Dispatchers.IO) {
+                                    NativeEngine.nativeNewTemplate(templateId, title)
+                                    val fn = repo.createNewFileName(title)
+                                    repo.saveCurrent(fn)
+                                    fn
+                                }
+                                currentFileName = fileName
                                 inGallery = false
                                 refresh()
                             }
                         },
+                        onOpenProject = { meta ->
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) { repo.loadProject(meta.fileName) }
+                                if (ok) {
+                                    currentFileName = meta.fileName
+                                    inGallery = false
+                                    refresh()
+                                }
+                            }
+                        },
+                        onRenameProject = { meta, newTitle ->
+                            scope.launch {
+                                val renamed = withContext(Dispatchers.IO) {
+                                    val res = repo.renameProject(meta.fileName, newTitle)
+                                    if (res != null && currentFileName == meta.fileName) {
+                                        NativeEngine.nativeRenameProject(newTitle)
+                                        currentFileName = res.fileName
+                                    }
+                                    res
+                                }
+                                if (renamed != null) refresh()
+                            }
+                        },
                         onDuplicateProject = { meta ->
-                            repo.duplicateProject(meta.fileName)
-                            refresh()
+                            scope.launch {
+                                withContext(Dispatchers.IO) { repo.duplicateProject(meta.fileName) }
+                                refresh()
+                            }
                         },
                         onDeleteProject = { meta ->
-                            repo.deleteProject(meta.fileName)
-                            refresh()
+                            scope.launch {
+                                withContext(Dispatchers.IO) { repo.deleteProject(meta.fileName) }
+                                refresh()
+                            }
                         },
                         onImportModel = { importLauncher.launch(arrayOf("*/*")) },
                         onReturnToEditor = { inGallery = false }
@@ -107,9 +141,11 @@ class MainActivity : ComponentActivity() {
                         summary = summary,
                         onRefreshSummary = { refresh() },
                         onOpenGallery = {
-                            repo.saveCurrent(currentFileName)
-                            projects = repo.listProjects()
-                            inGallery = true
+                            scope.launch {
+                                withContext(Dispatchers.IO) { repo.saveCurrent(currentFileName) }
+                                projects = repo.listProjects()
+                                inGallery = true
+                            }
                         },
                         onImportModel = { importLauncher.launch(arrayOf("*/*")) }
                     )

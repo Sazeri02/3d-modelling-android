@@ -3,6 +3,7 @@ package com.sazeri.thumbmesh.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,11 +17,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.AlertDialog
@@ -33,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,11 +52,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val kTemplates = listOf(
+    Triple(0, "Hero Cube", "Clean quad starter"),
+    Triple(1, "Sci-Fi Crate", "Beveled hard-surface"),
+    Triple(2, "Sculpt Bust", "Mirror + Sub-D"),
+    Triple(3, "Terrain Patch", "Displaced landscape")
+)
+
 @Composable
 fun GalleryScreen(
     projects: List<ProjectMeta>,
-    onCreateNew: (String) -> Unit,
+    onCreateNew: (title: String, templateId: Int) -> Unit,
     onOpenProject: (ProjectMeta) -> Unit,
+    onRenameProject: (ProjectMeta, String) -> Unit,
     onDuplicateProject: (ProjectMeta) -> Unit,
     onDeleteProject: (ProjectMeta) -> Unit,
     onImportModel: () -> Unit,
@@ -60,6 +72,9 @@ fun GalleryScreen(
 ) {
     var showNewDialog by remember { mutableStateOf(false) }
     var newTitle by remember { mutableStateOf("Stylized Prop") }
+    var selectedTemplate by remember { mutableIntStateOf(0) }
+    var renameTarget by remember { mutableStateOf<ProjectMeta?>(null) }
+    var renameTitle by remember { mutableStateOf("") }
     val dateFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
 
     Column(
@@ -68,22 +83,22 @@ fun GalleryScreen(
             .background(StudioColors.BgDeep)
             .systemBarsPadding()
             .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("ThumbMesh", color = StudioColors.TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-                Text("Offline 3D Studio · Game Assets & Props", color = StudioColors.TextMuted, fontSize = 12.sp)
+                Text("ThumbMesh Studio", color = StudioColors.TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Pro Mobile 3D Modeler · GLB / glTF / OBJ / STL", color = StudioColors.TextMuted, fontSize = 12.sp)
             }
             TextButton(onClick = onReturnToEditor) {
-                Text("Back to Canvas", color = StudioColors.AccentCyan)
+                Text("Canvas", color = StudioColors.AccentCyan, fontWeight = FontWeight.Bold)
             }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
                 onClick = { showNewDialog = true },
-                modifier = Modifier.weight(1f).height(50.dp),
+                modifier = Modifier.weight(1f).height(48.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentCyan)
             ) {
@@ -92,7 +107,7 @@ fun GalleryScreen(
             }
             Button(
                 onClick = onImportModel,
-                modifier = Modifier.height(50.dp),
+                modifier = Modifier.height(48.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = StudioColors.SurfaceElevated)
             ) {
@@ -101,7 +116,29 @@ fun GalleryScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        // Quick-start studio templates
+        Text("Quick Start Templates", color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            kTemplates.forEach { (id, title, subtitle) ->
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(StudioColors.SurfaceElevated)
+                        .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(14.dp))
+                        .clickable { onCreateNew(title, id) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(title, color = StudioColors.AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(subtitle, color = StudioColors.TextMuted, fontSize = 10.sp)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(2.dp))
         Text("Local Projects (${projects.size})", color = StudioColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
 
         if (projects.isEmpty()) {
@@ -117,7 +154,7 @@ fun GalleryScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.ViewInAr, contentDescription = null, tint = StudioColors.AccentCyan, modifier = Modifier.size(44.dp))
                     Text("No saved projects yet", color = StudioColors.TextPrimary, fontWeight = FontWeight.SemiBold)
-                    Text("Tap New Project or jump back to the viewport.", color = StudioColors.TextMuted, fontSize = 12.sp)
+                    Text("Pick a Quick Start template or tap New Project.", color = StudioColors.TextMuted, fontSize = 12.sp)
                 }
             }
         } else {
@@ -136,7 +173,7 @@ fun GalleryScreen(
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.ViewInAr, contentDescription = null, tint = StudioColors.AccentCyan, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Rounded.ViewInAr, contentDescription = null, tint = StudioColors.AccentCyan, modifier = Modifier.size(28.dp))
                         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(proj.title, color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
@@ -145,11 +182,14 @@ fun GalleryScreen(
                                 fontSize = 11.sp
                             )
                         }
-                        IconButton(onClick = { onDuplicateProject(proj) }) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate", tint = StudioColors.TextPrimary, modifier = Modifier.size(18.dp))
+                        IconButton(onClick = { renameTarget = proj; renameTitle = proj.title }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Rename", tint = StudioColors.TextMuted, modifier = Modifier.size(17.dp))
                         }
-                        IconButton(onClick = { onDeleteProject(proj) }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioColors.AccentRed, modifier = Modifier.size(18.dp))
+                        IconButton(onClick = { onDuplicateProject(proj) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate", tint = StudioColors.TextPrimary, modifier = Modifier.size(17.dp))
+                        }
+                        IconButton(onClick = { onDeleteProject(proj) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioColors.AccentRed, modifier = Modifier.size(17.dp))
                         }
                     }
                 }
@@ -162,22 +202,65 @@ fun GalleryScreen(
             onDismissRequest = { showNewDialog = false },
             title = { Text("Create New 3D Project") },
             text = {
-                OutlinedTextField(
-                    value = newTitle,
-                    onValueChange = { newTitle = it },
-                    singleLine = true,
-                    label = { Text("Project name") }
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = newTitle,
+                        onValueChange = { newTitle = it },
+                        singleLine = true,
+                        label = { Text("Project name") }
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        kTemplates.forEach { (id, title, _) ->
+                            val sel = selectedTemplate == id
+                            Text(
+                                text = title,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (sel) StudioColors.BgDeep else StudioColors.TextPrimary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) StudioColors.AccentCyan else StudioColors.BgDeep)
+                                    .clickable { selectedTemplate = id }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
                     val t = newTitle.trim().ifBlank { "Untitled Project" }
                     showNewDialog = false
-                    onCreateNew(t)
+                    onCreateNew(t, selectedTemplate)
                 }) { Text("Create") }
             },
             dismissButton = {
                 TextButton(onClick = { showNewDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (renameTarget != null) {
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename Project") },
+            text = {
+                OutlinedTextField(
+                    value = renameTitle,
+                    onValueChange = { renameTitle = it },
+                    singleLine = true,
+                    label = { Text("New name") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val t = renameTitle.trim()
+                    if (t.isNotEmpty()) onRenameProject(renameTarget!!, t)
+                    renameTarget = null
+                }) { Text("Rename") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
             }
         )
     }

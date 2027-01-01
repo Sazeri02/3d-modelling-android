@@ -5,7 +5,9 @@ import kotlin.math.round
 
 /**
  * Pure Kotlin gesture classifier & snapping math for ThumbMesh's smart hybrid touch UX.
- * Decoupled from Android MotionEvent for straightforward JVM unit testing!
+ * Handles 1-finger orbit/transform/box-select/modal-drag, 2-finger pan/zoom without
+ * pointer-up jumps, 2/3-finger undo/redo taps, double-tap edge loop select, long-press
+ * radial menu, and precision magnifier loupe.
  */
 class GestureController(
     var touchSlopPx: Float = 14f,
@@ -17,7 +19,17 @@ class GestureController(
         data object None : Output()
         data class Orbit(val dx: Float, val dy: Float) : Output()
         data class PanZoom(val panDx: Float, val panDy: Float, val zoomFactor: Float) : Output()
-        data class TransformDrag(val dx: Float, val dy: Float, val snappedTick: Boolean) : Output()
+        data class BeginTransform(val x: Float, val y: Float) : Output()
+        data class TransformDrag(
+            val dx: Float,
+            val dy: Float,
+            val totalDx: Float,
+            val totalDy: Float,
+            val snappedTick: Boolean
+        ) : Output()
+        data class ModalDrag(val dx: Float, val dy: Float, val totalDx: Float, val totalDy: Float) : Output()
+        data class BoxSelectUpdate(val x0: Float, val y0: Float, val x1: Float, val y1: Float) : Output()
+        data class BoxSelectCommit(val x0: Float, val y0: Float, val x1: Float, val y1: Float) : Output()
         data class PickTap(val x: Float, val y: Float, val additive: Boolean) : Output()
         data class DoubleTapEdgeLoop(val x: Float, val y: Float) : Output()
         data class ShowRadialMenu(val x: Float, val y: Float) : Output()
@@ -40,6 +52,9 @@ class GestureController(
     private var moved = false
     private var longPressFired = false
     private var transforming = false
+    private var boxSelecting = false
+    private var modalDragging = false
+    private var multiTouchSession = false
     private var lastTapTimeMs = 0L
     private var lastTapX = 0f
     private var lastTapY = 0f
@@ -56,9 +71,13 @@ class GestureController(
             moved = false
             longPressFired = false
             transforming = false
+            boxSelecting = false
+            modalDragging = false
+            multiTouchSession = false
             accumulatedSnap = 0f
         } else {
             maxPointerCount = maxOf(maxPointerCount, pointerCount)
+            multiTouchSession = true
             if (longPressFired) {
                 longPressFired = false
                 return Output.HideLoupe
@@ -69,10 +88,27 @@ class GestureController(
 
     fun onPointerDown(p0x: Float, p0y: Float, p1x: Float, p1y: Float, pointerCount: Int): Output {
         maxPointerCount = maxOf(maxPointerCount, pointerCount)
+        multiTouchSession = true
+        boxSelecting = false
         lastTwoMidX = (p0x + p1x) * 0.5f
         lastTwoMidY = (p0y + p1y) * 0.5f
         lastTwoDist = hypot(p1x - p0x, p1y - p0y).coerceAtLeast(1f)
+        if (transforming) {
+            transforming = false
+            return Output.CommitTransform
+        }
         return Output.HideLoupe
+    }
+
+    /**
+     * Prevents sudden camera/transform jump when lifting one finger out of a 2-finger pinch/pan!
+     */
+    fun onPointerUp(remainingX: Float, remainingY: Float): Output {
+        lastX = remainingX
+        lastY = remainingY
+        pointerDownX = remainingX
+        pointerDownY = remainingY
+        return Output.None
     }
 
     fun onMoveSingle(
@@ -82,24 +118,40 @@ class GestureController(
         activeTool: ToolMode,
         selectMode: SelectMode,
         snapEnabled: Boolean,
-        snapStepPx: Float = 26f
+        snapStepPx: Float = 26f,
+        modalOpActive: Boolean = false
     ): Output {
+        // After a 2-finger pinch/pan, ignore residual single-finger motion until all fingers lift!
+        if (multiTouchSession) {
+            lastX = x
+            lastY = y
+            return Output.None
+        }
+
         val dx = x - lastX
         val dy = y - lastY
-        val totalDist = hypot(x - pointerDownX, y - pointerDownY)
+        val totalDx = x - pointerDownX
+        val totalDy = y - pointerDownY
+        val totalDist = hypot(totalDx, totalDy)
 
+        var justStartedTransform = false
         if (!moved && totalDist > touchSlopPx) {
             moved = true
-            if (activeTool.isTransform) {
+            if (modalOpActive) {
+                modalDragging = true
+            } else if (activeTool == ToolMode.BoxSelect) {
+                boxSelecting = true
+            } else if (activeTool.isTransform) {
                 transforming = true
+                justStartedTransform = true
             }
         }
 
         lastX = x
         lastY = y
 
-        // Holding still past longPressMs triggers radial menu; dragging slightly after long-press in edit mode shows loupe.
-        if (!moved && !longPressFired && (timeMs - downTimeMs) >= longPressMs) {
+        // Holding still past longPressMs triggers radial menu or loupe (disabled during modal drag/box select)
+        if (!moved && !longPressFired && !modalOpActive && (timeMs - downTimeMs) >= longPressMs) {
             longPressFired = true
             return if (selectMode == SelectMode.Vertex || selectMode == SelectMode.Edge) {
                 Output.ShowLoupe(x, y)
@@ -114,23 +166,37 @@ class GestureController(
 
         if (!moved) return Output.None
 
+        if (modalDragging && modalOpActive) {
+            return Output.ModalDrag(dx, dy, totalDx, totalDy)
+        }
+
+        if (boxSelecting && activeTool == ToolMode.BoxSelect) {
+            return Output.BoxSelectUpdate(pointerDownX, pointerDownY, x, y)
+        }
+
+        if (justStartedTransform) {
+            return Output.BeginTransform(pointerDownX, pointerDownY)
+        }
+
         return if (transforming && activeTool.isTransform) {
             accumulatedSnap += hypot(dx, dy)
             val tick = snapEnabled && accumulatedSnap >= snapStepPx
             if (tick) accumulatedSnap = 0f
-            Output.TransformDrag(dx, dy, tick)
+            Output.TransformDrag(dx, dy, totalDx, totalDy, tick)
         } else {
             Output.Orbit(dx, dy)
         }
     }
 
     fun onMoveTwo(p0x: Float, p0y: Float, p1x: Float, p1y: Float): Output {
-        moved = true
         val midX = (p0x + p1x) * 0.5f
         val midY = (p0y + p1y) * 0.5f
         val dist = hypot(p1x - p0x, p1y - p0y).coerceAtLeast(1f)
         val panDx = midX - lastTwoMidX
         val panDy = midY - lastTwoMidY
+        if (hypot(panDx, panDy) > 3f || kotlin.math.abs(dist - lastTwoDist) > 4f) {
+            moved = true
+        }
         val zoomFactor = (dist / lastTwoDist.coerceAtLeast(1f)).coerceIn(0.6f, 1.6f)
         lastTwoMidX = midX
         lastTwoMidY = midY
@@ -142,11 +208,18 @@ class GestureController(
         val elapsed = timeMs - downTimeMs
         val wasLongPress = longPressFired
         val wasTransform = transforming
+        val wasBox = boxSelecting
+        val wasModal = modalDragging
         val count = maxPointerCount
         val wasMoved = moved
+        val startX = pointerDownX
+        val startY = pointerDownY
 
         longPressFired = false
         transforming = false
+        boxSelecting = false
+        modalDragging = false
+        multiTouchSession = false
         moved = false
         maxPointerCount = 0
 
@@ -155,6 +228,14 @@ class GestureController(
         }
         if (count >= 3 && !wasMoved && elapsed <= multiTapWindowMs) {
             return Output.RedoTap
+        }
+
+        if (wasBox) {
+            return Output.BoxSelectCommit(startX, startY, x, y)
+        }
+
+        if (wasModal) {
+            return Output.None
         }
 
         if (wasLongPress) {
@@ -193,7 +274,6 @@ class GestureController(
         fun radialSliceForAngle(dx: Float, dy: Float, sliceCount: Int): Int {
             if (hypot(dx, dy) < 28f || sliceCount <= 0) return -1
             var angle = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble()))
-            // Shift so index 0 is straight up (-90 deg)
             angle = (angle + 90.0 + 360.0) % 360.0
             val sector = 360.0 / sliceCount
             return (((angle + sector * 0.5) % 360.0) / sector).toInt().coerceIn(0, sliceCount - 1)
@@ -213,16 +293,16 @@ class GestureController(
                 RadialAction("bevel", "Bevel", 0xFFFBBF24),
                 RadialAction("extrude", "Extrude", 0xFF4ADE80),
                 RadialAction("bridge", "Bridge", 0xFFA78BFA),
-                RadialAction("delete", "Delete", 0xFFF87171),
-                RadialAction("select_all", "All", 0xFF94A3B8)
+                RadialAction("dissolve", "Dissolve", 0xFFFB923C),
+                RadialAction("fill", "Fill", 0xFF94A3B8)
             )
             SelectMode.Vertex -> listOf(
                 RadialAction("move", "Move", 0xFF34D3FF),
                 RadialAction("merge", "Merge", 0xFF4ADE80),
-                RadialAction("scale", "Scale", 0xFFFBBF24),
-                RadialAction("rotate", "Rotate", 0xFFA78BFA),
-                RadialAction("delete", "Delete", 0xFFF87171),
-                RadialAction("select_all", "All", 0xFF94A3B8)
+                RadialAction("connect", "Connect", 0xFFFBBF24),
+                RadialAction("bevel", "Bevel", 0xFFA78BFA),
+                RadialAction("smooth", "Smooth", 0xFFFB923C),
+                RadialAction("delete", "Delete", 0xFFF87171)
             )
             SelectMode.Object -> listOf(
                 RadialAction("move", "Move", 0xFF34D3FF),

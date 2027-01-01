@@ -8,20 +8,36 @@
 
 namespace tmesh::io {
 
-// Native .tmesh binary serialization (also used for compact history snapshots).
+// CRC32 (IEEE 802.3) utility & fast lossless byte compression for snapshots.
+uint32_t crc32(const uint8_t* data, size_t size);
+std::vector<uint8_t> compressBytes(const uint8_t* data, size_t size);
+bool decompressBytes(const uint8_t* data, size_t size, std::vector<uint8_t>& out, size_t maxOutBytes = 128 * 1024 * 1024);
+
+// Atomic file write helper (writes .tmp, flushes, renames atomically).
+bool writeFileAtomic(const std::string& path, const void* data, size_t size);
+
+// Native .tmesh binary serialization (v2 explicit little-endian + CRC32; reads v1 & v2).
 std::vector<uint8_t> serializeScene(const Scene& scene);
 bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene);
 bool saveProject(const Scene& scene, const std::string& path);
 bool loadProject(const std::string& path, Scene& outScene);
 
-// Wavefront OBJ + MTL export & import (preserves quads/n-gons!).
+// Wavefront OBJ + MTL export & import (preserves quads/n-gons, UVs, smooth groups, MTL materials).
 bool exportOBJ(const Scene& scene, const std::string& objPath);
 bool importOBJ(const std::string& objPath, Scene& outScene, bool append = false);
 
-// glTF 2.0 binary (.glb) export & import (PBR metallic-roughness swatches, multi-node TRS).
+// glTF 2.0 (.glb & .gltf) export & import (indexed split normals, UVs, PBR, full node hierarchy & transforms).
 std::vector<uint8_t> buildGLB(const Scene& scene);
 bool exportGLB(const Scene& scene, const std::string& glbPath);
 bool importGLB(const std::string& glbPath, Scene& outScene, bool append = false);
+bool importGLTF(const std::string& gltfPath, Scene& outScene, bool append = false);
 bool importGLTFOrGLB(const std::string& path, Scene& outScene, bool append = false);
 
-} // namespace tmeshesh::io
+// Binary & ASCII STL export & import (3D-printing ready).
+bool exportSTL(const Scene& scene, const std::string& stlPath, bool binary = true);
+bool importSTL(const std::string& stlPath, Scene& outScene, bool append = false);
+
+// Unified auto-detecting importer (sniffs magic bytes first, then extension).
+bool importModel(const std::string& path, Scene& outScene, bool append = false);
+
+} // namespace tmesh::io

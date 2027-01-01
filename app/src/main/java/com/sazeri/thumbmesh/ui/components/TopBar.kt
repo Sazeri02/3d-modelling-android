@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -43,13 +44,18 @@ fun TopBar(
     canRedo: Boolean,
     shadingMode: ShadingMode,
     wireOverlay: Boolean,
+    showGrid: Boolean,
+    showBackfaces: Boolean,
     onOpenGallery: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onCycleShading: () -> Unit,
     onToggleWire: () -> Unit,
+    onToggleGrid: () -> Unit,
+    onToggleBackfaces: () -> Unit,
     onExportGLB: () -> Unit,
     onExportOBJ: () -> Unit,
+    onExportSTL: () -> Unit,
     onImportModel: () -> Unit,
     onSave: () -> Unit,
     modifier: Modifier = Modifier
@@ -124,13 +130,23 @@ fun TopBar(
 
         Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.Rounded.IosShare, contentDescription = "Save & Export", tint = StudioColors.AccentAmber, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.IosShare, contentDescription = "File & Viewport", tint = StudioColors.AccentAmber, modifier = Modifier.size(20.dp))
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(text = { Text("Save Project") }, onClick = { menuOpen = false; onSave() })
                 DropdownMenuItem(text = { Text("Export GLB (glTF 2.0)") }, onClick = { menuOpen = false; onExportGLB() })
                 DropdownMenuItem(text = { Text("Export OBJ + MTL") }, onClick = { menuOpen = false; onExportOBJ() })
-                DropdownMenuItem(text = { Text("Import GLB / OBJ...") }, onClick = { menuOpen = false; onImportModel() })
+                DropdownMenuItem(text = { Text("Export STL (3D Print)") }, onClick = { menuOpen = false; onExportSTL() })
+                DropdownMenuItem(text = { Text("Import GLB / glTF / OBJ / STL...") }, onClick = { menuOpen = false; onImportModel() })
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text(if (showGrid) "Hide Ground Grid" else "Show Ground Grid") },
+                    onClick = { menuOpen = false; onToggleGrid() }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (showBackfaces) "Hide Backface Tint" else "Highlight Backfaces") },
+                    onClick = { menuOpen = false; onToggleBackfaces() }
+                )
             }
         }
     }

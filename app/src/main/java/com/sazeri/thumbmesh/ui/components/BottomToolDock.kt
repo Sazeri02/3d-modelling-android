@@ -16,10 +16,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AddBox
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Palette
@@ -47,24 +48,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sazeri.thumbmesh.core.AxisLock
 import com.sazeri.thumbmesh.core.PrimitiveType
+import com.sazeri.thumbmesh.core.SelectAction
 import com.sazeri.thumbmesh.core.SelectMode
 import com.sazeri.thumbmesh.core.ToolMode
+import com.sazeri.thumbmesh.core.TransformOrientation
 import com.sazeri.thumbmesh.ui.theme.StudioColors
 
 @Composable
 fun BottomToolDock(
     selectMode: SelectMode,
+    selectAction: SelectAction,
     activeTool: ToolMode,
     axisLock: AxisLock,
+    orientation: TransformOrientation,
+    toolsOpen: Boolean,
     onSelectMode: (SelectMode) -> Unit,
+    onCycleSelectAction: () -> Unit,
     onToolSelected: (ToolMode) -> Unit,
     onCycleAxis: () -> Unit,
+    onCycleOrientation: () -> Unit,
     onFrameActive: () -> Unit,
     onExtrude: () -> Unit,
     onInset: () -> Unit,
     onBevel: () -> Unit,
     onLoopCut: () -> Unit,
-    onSubdivide: () -> Unit,
+    onToggleMeshTools: () -> Unit,
     onDelete: () -> Unit,
     onAddPrimitive: (PrimitiveType) -> Unit,
     onOpenOutliner: () -> Unit,
@@ -83,11 +91,11 @@ fun BottomToolDock(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Row 1: Selection modes + Axis lock + Frame active
+        // Row 1: Selection modes + Multi-Select action + Axis lock + Orientation + Frame
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -118,37 +126,67 @@ fun BottomToolDock(
                 }
             }
 
+            // Multi-select mode chip (1x Replace / +Add / -Sub)
+            val actColor = when (selectAction) {
+                SelectAction.Replace -> StudioColors.TextMuted
+                SelectAction.Add -> StudioColors.AccentGreen
+                SelectAction.Subtract -> StudioColors.AccentRed
+                SelectAction.Toggle -> StudioColors.AccentCyan
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StudioColors.SurfaceElevated)
+                    .border(1.dp, actColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                    .clickable(onClick = onCycleSelectAction)
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(selectAction.label, color = actColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+
             val axisColor = when (axisLock) {
-                AxisLock.X -> StudioColors.AxisX
-                AxisLock.Y -> StudioColors.AxisY
-                AxisLock.Z -> StudioColors.AxisZ
+                AxisLock.X, AxisLock.YZ -> StudioColors.AxisX
+                AxisLock.Y, AxisLock.XZ -> StudioColors.AxisY
+                AxisLock.Z, AxisLock.XY -> StudioColors.AxisZ
                 AxisLock.Free -> StudioColors.TextPrimary
             }
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceElevated)
-                    .border(1.dp, axisColor.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                    .border(1.dp, axisColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
                     .clickable(onClick = onCycleAxis)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(axisLock.label, color = axisColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(axisLock.label, color = axisColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
 
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StudioColors.SurfaceElevated)
+                    .clickable(onClick = onCycleOrientation)
+                    .padding(horizontal = 7.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(orientation.label.take(3), color = StudioColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceElevated)
                     .clickable(onClick = onFrameActive),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Frame", tint = StudioColors.TextPrimary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Frame", tint = StudioColors.TextPrimary, modifier = Modifier.size(17.dp))
             }
         }
 
-        // Row 2: One-handed scrollable thumb action dock
+        // Row 2: One-handed scrollable thumb studio dock
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -157,6 +195,7 @@ fun BottomToolDock(
             verticalAlignment = Alignment.CenterVertically
         ) {
             DockButton("Select", Icons.Rounded.TouchApp, activeTool == ToolMode.Select) { onToolSelected(ToolMode.Select) }
+            DockButton("Box", Icons.Rounded.CropFree, activeTool == ToolMode.BoxSelect, StudioColors.AccentCyan) { onToolSelected(ToolMode.BoxSelect) }
             DockButton("Move", Icons.Rounded.OpenWith, activeTool == ToolMode.Move, StudioColors.AccentAmber) { onToolSelected(ToolMode.Move) }
             DockButton("Rotate", Icons.AutoMirrored.Rounded.RotateRight, activeTool == ToolMode.Rotate, StudioColors.AccentAmber) { onToolSelected(ToolMode.Rotate) }
             DockButton("Scale", Icons.Rounded.ZoomOutMap, activeTool == ToolMode.Scale, StudioColors.AccentAmber) { onToolSelected(ToolMode.Scale) }
@@ -164,7 +203,7 @@ fun BottomToolDock(
             DockButton("Inset", Icons.Rounded.SelectAll, false, StudioColors.AccentGreen, onInset)
             DockButton("Bevel", Icons.Rounded.RoundedCorner, false, StudioColors.AccentAmber, onBevel)
             DockButton("Loop", Icons.Rounded.ContentCut, false, StudioColors.AccentCyan, onLoopCut)
-            DockButton("Sub-D", Icons.Rounded.Grain, false, Color(0xFFA78BFA), onSubdivide)
+            DockButton("Tools", Icons.Rounded.Build, toolsOpen, Color(0xFFA78BFA), onToggleMeshTools)
 
             Box {
                 DockButton("Add", Icons.Rounded.AddBox, false, StudioColors.AccentGreen) { addOpen = true }
@@ -196,7 +235,7 @@ private fun DockButton(
 
     Column(
         modifier = Modifier
-            .size(width = 58.dp, height = 54.dp)
+            .size(width = 56.dp, height = 52.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .border(1.5.dp, border, RoundedCornerShape(14.dp))
@@ -204,7 +243,7 @@ private fun DockButton(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = label, tint = iconColor, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = iconColor, modifier = Modifier.size(19.dp))
         Text(label, color = if (active) tint else StudioColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
     }
 }

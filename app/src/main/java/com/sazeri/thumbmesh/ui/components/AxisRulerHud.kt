@@ -5,10 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,44 +18,70 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sazeri.thumbmesh.core.CameraBasis
+import com.sazeri.thumbmesh.core.MeshDiagnosticsDto
 import com.sazeri.thumbmesh.core.SnapSettings
 import com.sazeri.thumbmesh.ui.theme.StudioColors
 
 @Composable
 fun AxisRulerHud(
+    cameraBasis: CameraBasis,
     totalTriangles: Int,
     totalVertices: Int,
+    selectedCount: Int,
+    diagnostics: MeshDiagnosticsDto,
     snapSettings: SnapSettings,
     onToggleSnap: () -> Unit,
+    onCycleSnapStep: () -> Unit,
+    onToggleOrtho: () -> Unit,
     onViewPreset: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // Compact axis gizmo + quick view chips
+        // Live-rotating 3D Orientation Gizmo + Quick Orthographic View Presets
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))
                 .background(StudioColors.SurfaceGlass)
                 .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(14.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Canvas(modifier = Modifier.size(28.dp)) {
-                val c = Offset(size.width * 0.42f, size.height * 0.58f)
-                drawLine(StudioColors.AxisX, c, Offset(c.x + 16f, c.y + 4f), strokeWidth = 3.5f, cap = StrokeCap.Round)
-                drawLine(StudioColors.AxisY, c, Offset(c.x, c.y - 16f), strokeWidth = 3.5f, cap = StrokeCap.Round)
-                drawLine(StudioColors.AxisZ, c, Offset(c.x - 11f, c.y + 7f), strokeWidth = 3.5f, cap = StrokeCap.Round)
+            // Live 3D camera-basis axis projection sorted back-to-front by camera forward dot product!
+            Canvas(modifier = Modifier.size(32.dp)) {
+                val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                val r = size.minDimension * 0.40f
+
+                data class AxisProj(val sx: Float, val sy: Float, val depth: Float, val col: Color)
+                val axes = listOf(
+                    // World +X projected onto camera (right, -up, forward)
+                    AxisProj(cameraBasis.rightX, -cameraBasis.upX, cameraBasis.fwdX, StudioColors.AxisX),
+                    // World +Y
+                    AxisProj(cameraBasis.rightY, -cameraBasis.upY, cameraBasis.fwdY, StudioColors.AxisY),
+                    // World +Z
+                    AxisProj(cameraBasis.rightZ, -cameraBasis.upZ, cameraBasis.fwdZ, StudioColors.AxisZ)
+                ).sortedByDescending { it.depth }
+
+                drawCircle(StudioColors.BgDeep.copy(alpha = 0.65f), radius = size.minDimension * 0.48f, center = c)
+                axes.forEach { a ->
+                    val end = Offset(c.x + a.sx * r, c.y + a.sy * r)
+                    drawLine(a.col, c, end, strokeWidth = 3.2f, cap = StrokeCap.Round)
+                    drawCircle(a.col, radius = 3.8f, center = end)
+                }
+                drawCircle(StudioColors.TextPrimary, radius = 2.2f, center = c)
             }
-            listOf("3D", "F", "R", "T").forEachIndexed { idx, label ->
+
+            listOf("3D" to 0, "F" to 1, "R" to 2, "T" to 3).forEach { (label, preset) ->
                 Text(
                     text = label,
                     color = StudioColors.TextMuted,
@@ -61,38 +89,82 @@ fun AxisRulerHud(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { onViewPreset(idx) }
+                        .clickable { onViewPreset(preset) }
                         .padding(horizontal = 5.dp, vertical = 3.dp)
                 )
             }
+
+            Text(
+                text = if (cameraBasis.isOrtho) "Ortho" else "Persp",
+                color = if (cameraBasis.isOrtho) StudioColors.AccentAmber else StudioColors.AccentCyan,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(StudioColors.SurfaceElevated)
+                    .clickable(onClick = onToggleOrtho)
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+            )
         }
 
-        // Poly/Vert readout + Snap badge
+        // Snap + Poly/Selection + Manifold Health Pill
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = if (snapSettings.enabled) "Snap ${"%.2f".format(snapSettings.gridStep)}m" else "Snap Off",
-                color = if (snapSettings.enabled) StudioColors.AccentGreen else StudioColors.TextMuted,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
+            Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceGlass)
                     .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(10.dp))
-                    .clickable(onClick = onToggleSnap)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-            Text(
-                text = "$totalTriangles tris · $totalVertices v",
-                color = StudioColors.TextMuted,
-                fontSize = 10.sp,
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = if (snapSettings.enabled) "Snap" else "Off",
+                    color = if (snapSettings.enabled) StudioColors.AccentGreen else StudioColors.TextMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable(onClick = onToggleSnap)
+                )
+                if (snapSettings.enabled) {
+                    Text(
+                        text = "${"%.2f".format(snapSettings.gridStep)}m",
+                        color = StudioColors.TextPrimary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable(onClick = onCycleSnapStep)
+                    )
+                }
+            }
+
+            Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceGlass)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                diagnostics.watertight -> StudioColors.AccentGreen
+                                diagnostics.manifold -> StudioColors.AccentAmber
+                                else -> StudioColors.AccentRed
+                            }
+                        )
+                )
+                Text(
+                    text = "$totalTriangles△ · $totalVertices v · $selectedCount sel",
+                    color = StudioColors.TextMuted,
+                    fontSize = 10.sp
+                )
+            }
         }
     }
 }
