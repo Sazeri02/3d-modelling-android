@@ -3,11 +3,14 @@ package com.sazeri.thumbmesh
 import android.opengl.EGL14.*
 import android.opengl.EGLConfig
 import android.opengl.GLES30.*
+import android.os.Bundle
+import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.sazeri.thumbmesh.core.NativeEngine as N
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,9 +18,12 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class GraphicsTest {
     @Test fun templatesInTwoGlContexts() {
-        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val capture = InstrumentationRegistry.getArguments().getString("captureTemplates") == "true"
+        val first = mutableListOf<ByteArray>()
         val display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
         assertTrue(eglInitialize(display, null, 0, null, 0))
+        val folder = Files.createTempDirectory(instrumentation.targetContext.cacheDir.toPath(), "glb").toFile()
         try {
             val configs = arrayOfNulls<EGLConfig>(1)
             val spec = intArrayOf(EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, 0x40,
@@ -78,7 +84,12 @@ class GraphicsTest {
                         val colors = pixels.asIntBuffer()
                         assertTrue("Uniform frame $i on pass $pass",
                             (1 until colors.limit()).any { colors.get(it) != colors.get(0) })
-                        assertTrue(N.nativeExportGLB(File(cache, "template$i.glb").path))
+                        val output = File(folder, "pass$pass-template$i.glb")
+                        assertTrue(N.nativeExportGLB(output.path))
+                        assertTrue("Unexpected fixture size", output.length() in 1L..65_536L)
+                        val bytes = output.readBytes()
+                        if (pass == 0) first.add(bytes)
+                        else assertArrayEquals("Template $i changed after GL recreation", first[i], bytes)
                     }
                 } finally {
                     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)
@@ -86,7 +97,16 @@ class GraphicsTest {
                     eglDestroyContext(display, context)
                 }
             }
+            if (capture) {
+                // Only the four generated fixtures. The optimized app has no run-as access.
+                val results = Bundle()
+                first.forEachIndexed { index, bytes ->
+                    results.putString("thumbmesh_glb_$index", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                }
+                instrumentation.addResults(results)
+            }
         } finally {
+            folder.deleteRecursively()
             eglTerminate(display)
         }
     }

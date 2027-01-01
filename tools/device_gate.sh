@@ -60,17 +60,15 @@ run_suite() {
     if (( $(adb shell getprop ro.build.version.sdk | tr -d '\r') >= 31 )); then
         adb shell am wait-for-broadcast-idle
     fi
-    adb shell am instrument -w -r "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/tests.txt"
+    adb shell am instrument -w -r -e captureTemplates true "$pkg.test/androidx.test.runner.AndroidJUnitRunner" |
+        python3 tools/device_exports.py "$out" app/build/reports/unsigned-build.json "$@"
     python3 tools/device_results.py "$out/tests.txt"
+    node tools/validate_assets.cjs "$out"/template{0,1,2,3}.glb
 }
 
 adb install -r "$debug"
 adb install -r "$runner"
 run_suite
-for i in 0 1 2 3; do
-    adb exec-out run-as "$pkg" cat "cache/template$i.glb" > "$out/template$i.glb"
-done
-node tools/validate_assets.cjs "$out"/template?.glb
 check_editor() {
     # Require a real Compose editor on both cold start and restart after process loss.
     for pass in cold reopened; do
@@ -111,6 +109,6 @@ if [[ -n $temp ]]; then
     adb shell sha256sum "${installed#package:}" | tee "$out/installed.txt"
     echo "$local_hash  signed test APK" >"$out/expected.txt"
     test "$(cut -d' ' -f1 "$out/installed.txt")" = "$local_hash"
-    run_suite
+    run_suite "$out/.."
     check_editor
 fi

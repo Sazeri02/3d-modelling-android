@@ -1603,7 +1603,7 @@ std::vector<uint8_t> buildGLB(const Scene& scene) {
         return static_cast<int>(views.size() - 1);
     };
 
-    json << "{\"asset\":{\"version\":\"2.0\",\"generator\":\"ThumbMesh Studio 2.0\"},";
+    json << "{\"asset\":{\"version\":\"2.0\",\"generator\":\"ThumbMesh Studio 2.1.0\"},";
 
     std::vector<int> textures(scene.materials.size(), -1);
     int imageCount = 0;
