@@ -34,6 +34,10 @@ class ViewportView(
 
     var activeTool: ToolMode = ToolMode.Select
     var selectMode: SelectMode = SelectMode.Face
+        set(value) {
+            if (field != value) contentDescription = context.getString(R.string.viewport)
+            field = value
+        }
     var selectAction: SelectAction = SelectAction.Replace
     var axisLock: AxisLock = AxisLock.Free
     var snapSettings: SnapSettings = SnapSettings()
@@ -55,6 +59,7 @@ class ViewportView(
     init {
         isFocusableInTouchMode = true
         isClickable = true
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         contentDescription = context.getString(R.string.viewport)
         setEGLContextClientVersion(3)
         preserveEGLContextOnPause = true
@@ -134,7 +139,16 @@ class ViewportView(
         if (modalOpActive) return
         runOnGLAndRender {
             val index = NativeEngine.nativeStepSelection(delta)
-            if (index >= 0) post { announceForAccessibility(context.getString(R.string.element_index, selectMode.name, index + 1)) }
+            if (index >= 0) post {
+                val kind = context.getString(when (selectMode) {
+                    SelectMode.Object -> R.string.element_object
+                    SelectMode.Vertex -> R.string.element_vertex
+                    SelectMode.Edge -> R.string.element_edge
+                    SelectMode.Face -> R.string.element_face
+                })
+                val selection = context.getString(R.string.element_index, kind, index + 1)
+                contentDescription = selection + ". " + context.getString(R.string.viewport)
+            }
         }
     }
 
@@ -144,20 +158,35 @@ class ViewportView(
         super.performClick()
         val pick = tap
         tap = null
-        if (pick != null) handleGesture(pick) else if (!modalOpActive) step(1)
+        if (pick != null) {
+            contentDescription = context.getString(R.string.viewport)
+            handleGesture(pick)
+        } else if (!modalOpActive) step(1)
         return true
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
+        if (modalOpActive) return
+        info.isScrollable = true
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.next_element_action, context.getString(R.string.next_element)))
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.previous_element_action, context.getString(R.string.previous_element)))
         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
     }
 
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
         return when (action) {
-            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> { step(1); true }
-            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> { step(-1); true }
+            R.id.next_element_action, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> {
+                if (modalOpActive) return false
+                step(1)
+                true
+            }
+            R.id.previous_element_action, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> {
+                if (modalOpActive) return false
+                step(-1)
+                true
+            }
             else -> super.performAccessibilityAction(action, arguments)
         }
     }

@@ -1,6 +1,12 @@
 package com.sazeri.thumbmesh.ui
 
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.sazeri.thumbmesh.R
 import com.sazeri.thumbmesh.core.modelValue
+import com.sazeri.thumbmesh.core.Quantity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -184,8 +190,11 @@ fun EditorScreen(
         runGL(onUiDone = { toast(if (ok) success else failure) }) { ok = action() }
     }
 
-    LaunchedEffect(summary.evaluationFailed, summary.revision) {
-        if (summary.evaluationFailed) toast("Modifier stopped. Check targets or reduce complexity before export.")
+    val stoppedReason = if (summary.stoppedAtBudgetMiB > 0)
+        androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.scene_limit, summary.stoppedAtBudgetMiB)
+    else androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.modifier_failed)
+    LaunchedEffect(summary.evaluationFailed, summary.stoppedAtBudgetMiB, summary.revision) {
+        if (summary.evaluationFailed) toast(stoppedReason)
     }
 
     fun startModalOp(kind: ModalOpKind) {
@@ -286,9 +295,11 @@ fun EditorScreen(
         }
     }
 
+    val accessibility = androidx.compose.ui.platform.LocalAccessibilityManager.current
     LaunchedEffect(toastText) {
         if (toastText != null) {
-            delay(1700)
+            val base = if (toastText == stoppedReason) 6000L else 2500L
+            delay(accessibility?.calculateRecommendedTimeoutMillis(base, containsText = true) ?: base)
             toastText = null
         }
     }
@@ -370,7 +381,7 @@ fun EditorScreen(
         var side by remember(id) { androidx.compose.runtime.mutableIntStateOf(0) }
         var cap by remember(id) { mutableStateOf(true) }
         val bisect = id.startsWith("bisect")
-        val number = input.modelValue() ?: Float.NaN
+        val number = input.modelValue(if (id == "weld") Quantity.Length else Quantity.Scalar) ?: Float.NaN
         val valid = bisect || (number.isFinite() && number>0 &&
             (id!="bridge" || (number<=8 && number==number.toInt().toFloat())))
         androidx.compose.material3.AlertDialog(onDismissRequest = { parameterTool = null },
@@ -395,8 +406,8 @@ fun EditorScreen(
                         else -> NativeEngine.nativeBisect("xyz".indexOf(id.last()), side==1, side==2, cap && side!=0)
                     }
                 }
-            }) { Text("Apply") } },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { parameterTool=null }) { Text("Cancel") } })
+            }) { Text(stringResource(R.string.apply)) } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { parameterTool=null }) { Text(stringResource(R.string.cancel)) } })
     }
 
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 460
@@ -560,7 +571,7 @@ fun EditorScreen(
             // Right-aligned live-rotating 3D orientation gizmo, Persp/Ortho & poly health readout
             Box(modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp)) {
                 if (compact && showViews) androidx.compose.material3.TextButton(onClick = { showViews = false }) {
-                    Text("Done")
+                    Text(stringResource(R.string.done))
                 }
                 if (!compact || showViews) AxisRulerHud(
                     cameraBasis = cameraBasis,
@@ -607,7 +618,7 @@ fun EditorScreen(
                     .background(StudioColors.SurfaceElevated)
                     .padding(horizontal = 14.dp, vertical = 7.dp)
             ) {
-                Text(toastText ?: "", color = StudioColors.AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(toastText ?: "", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = StudioColors.AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -642,6 +653,12 @@ fun EditorScreen(
                         else -> "XYZ"
                     },
                     valueText = pillValue,
+                    quantity = when {
+                        curModal != null -> if (curModal.kind.unit == "m") Quantity.Length else Quantity.Ratio
+                        activeTool == ToolMode.Move -> Quantity.Length
+                        activeTool == ToolMode.Rotate -> Quantity.Angle
+                        else -> Quantity.Ratio
+                    },
                     modalOp = curModal,
                     onScrubStart = { dragStart = modalOp },
                     onScrubDelta = { total ->

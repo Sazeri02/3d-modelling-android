@@ -1,8 +1,11 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.sazeri.thumbmesh.R
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -90,6 +93,9 @@ fun BottomToolDock(
     onOpenMaterials: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val modeAction = stringResource(R.string.mode_action, selectAction.name)
+    val axisAction = stringResource(R.string.axis_action, axisLock.label)
+    val orientationAction = stringResource(R.string.orientation_action, orientation.label)
     var addOpen by remember { mutableStateOf(false) }
 
     Column(
@@ -117,18 +123,29 @@ fun BottomToolDock(
             ) {
                 SelectMode.entries.forEach { mode ->
                     val isCurrent = mode == selectMode
+                    val fullName = stringResource(when (mode) {
+                        SelectMode.Object -> R.string.element_object
+                        SelectMode.Vertex -> R.string.element_vertex
+                        SelectMode.Edge -> R.string.element_edge
+                        SelectMode.Face -> R.string.element_face
+                    })
                     Box(
                         modifier = Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(RoundedCornerShape(9.dp))
                             .background(if (isCurrent) StudioColors.AccentCyan else Color.Transparent)
-                            .semantics { selected = isCurrent }
+                            .semantics { selected = isCurrent; contentDescription = fullName }
                             .clickable(role = Role.Tab) { onSelectMode(mode) }
                             .padding(horizontal = 7.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = mode.label, maxLines = 1,
+                            text = stringResource(when (mode) {
+                                SelectMode.Object -> R.string.tab_obj
+                                SelectMode.Vertex -> R.string.tab_vert
+                                SelectMode.Edge -> R.string.tab_edge
+                                SelectMode.Face -> R.string.tab_face
+                            }), maxLines = 1,
                             color = if (isCurrent) StudioColors.BgDeep else StudioColors.TextMuted,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -142,7 +159,7 @@ fun BottomToolDock(
                     .clip(RoundedCornerShape(10.dp)).background(StudioColors.SurfaceElevated)
                     .clickable(role = Role.Button, onClick = openViews).padding(horizontal = 9.dp),
                     contentAlignment = Alignment.Center) {
-                    Text("Views", color = StudioColors.TextPrimary, fontSize = 11.sp, maxLines = 1)
+                    Text(stringResource(R.string.views), color = StudioColors.TextPrimary, fontSize = 11.sp, maxLines = 1)
                 }
             }
 
@@ -159,7 +176,8 @@ fun BottomToolDock(
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceElevated)
                     .border(1.dp, actColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
-                    .clickable(onClick = onCycleSelectAction)
+                    .semantics { contentDescription = modeAction }
+                    .clickable(role = Role.Button, onClick = onCycleSelectAction)
                     .padding(horizontal = 8.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -178,7 +196,8 @@ fun BottomToolDock(
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceElevated)
                     .border(1.dp, axisColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
-                    .clickable(onClick = onCycleAxis)
+                    .semantics { contentDescription = axisAction }
+                    .clickable(role = Role.Button, onClick = onCycleAxis)
                     .padding(horizontal = 9.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -190,7 +209,8 @@ fun BottomToolDock(
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(StudioColors.SurfaceElevated)
-                    .clickable(onClick = onCycleOrientation)
+                    .semantics { contentDescription = orientationAction }
+                    .clickable(role = Role.Button, onClick = onCycleOrientation)
                     .padding(horizontal = 7.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -206,9 +226,9 @@ fun BottomToolDock(
                     .clickable(onClick = onFrameActive),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Frame", tint = StudioColors.TextPrimary, modifier = Modifier.size(17.dp))
+                Icon(Icons.Rounded.CenterFocusStrong, contentDescription = stringResource(R.string.frame), tint = StudioColors.TextPrimary, modifier = Modifier.size(17.dp))
             }
-            listOf("Frame all" to onFrameAll, "Pivot · $pivot" to onPivot, "Move snap · $snapTarget" to cycleSnapTarget, "Shortcuts" to onShortcuts).forEach { (label, action) ->
+            listOf(stringResource(R.string.frame_all) to onFrameAll, stringResource(R.string.pivot_value, pivot) to onPivot, stringResource(R.string.snap_value, snapTarget) to cycleSnapTarget, stringResource(R.string.shortcuts) to onShortcuts).forEach { (label, action) ->
                 Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(10.dp)).background(StudioColors.SurfaceElevated)
                     .clickable(onClick = action).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
@@ -225,19 +245,19 @@ fun BottomToolDock(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            DockButton("Select", Icons.Rounded.TouchApp, activeTool == ToolMode.Select) { onToolSelected(ToolMode.Select) }
-            DockButton("Box", Icons.Rounded.CropFree, activeTool == ToolMode.BoxSelect, StudioColors.AccentCyan) { onToolSelected(ToolMode.BoxSelect) }
-            DockButton("Move", Icons.Rounded.OpenWith, activeTool == ToolMode.Move, StudioColors.AccentAmber) { onToolSelected(ToolMode.Move) }
-            DockButton("Rotate", Icons.AutoMirrored.Rounded.RotateRight, activeTool == ToolMode.Rotate, StudioColors.AccentAmber) { onToolSelected(ToolMode.Rotate) }
-            DockButton("Scale", Icons.Rounded.ZoomOutMap, activeTool == ToolMode.Scale, StudioColors.AccentAmber) { onToolSelected(ToolMode.Scale) }
-            if (selectMode == SelectMode.Edge || selectMode == SelectMode.Face) DockButton("Extrude", Icons.Rounded.UnfoldMore, false, StudioColors.AccentCyan, onExtrude)
-            if (selectMode == SelectMode.Face) DockButton("Inset", Icons.Rounded.SelectAll, false, StudioColors.AccentGreen, onInset)
-            if (selectMode != SelectMode.Object) DockButton("Bevel", Icons.Rounded.RoundedCorner, false, StudioColors.AccentAmber, onBevel)
-            DockButton("Loop", Icons.Rounded.ContentCut, false, StudioColors.AccentCyan, onLoopCut)
-            DockButton("Tools", Icons.Rounded.Build, toolsOpen, Color(0xFFA78BFA), onToggleMeshTools)
+            DockButton(stringResource(R.string.select), Icons.Rounded.TouchApp, activeTool == ToolMode.Select) { onToolSelected(ToolMode.Select) }
+            DockButton(stringResource(R.string.box), Icons.Rounded.CropFree, activeTool == ToolMode.BoxSelect, StudioColors.AccentCyan) { onToolSelected(ToolMode.BoxSelect) }
+            DockButton(stringResource(R.string.move), Icons.Rounded.OpenWith, activeTool == ToolMode.Move, StudioColors.AccentAmber) { onToolSelected(ToolMode.Move) }
+            DockButton(stringResource(R.string.rotate), Icons.AutoMirrored.Rounded.RotateRight, activeTool == ToolMode.Rotate, StudioColors.AccentAmber) { onToolSelected(ToolMode.Rotate) }
+            DockButton(stringResource(R.string.scale), Icons.Rounded.ZoomOutMap, activeTool == ToolMode.Scale, StudioColors.AccentAmber) { onToolSelected(ToolMode.Scale) }
+            if (selectMode == SelectMode.Edge || selectMode == SelectMode.Face) DockButton(stringResource(R.string.extrude), Icons.Rounded.UnfoldMore, false, StudioColors.AccentCyan, onExtrude)
+            if (selectMode == SelectMode.Face) DockButton(stringResource(R.string.inset), Icons.Rounded.SelectAll, false, StudioColors.AccentGreen, onInset)
+            if (selectMode != SelectMode.Object) DockButton(stringResource(R.string.bevel), Icons.Rounded.RoundedCorner, false, StudioColors.AccentAmber, onBevel)
+            DockButton(stringResource(R.string.loop), Icons.Rounded.ContentCut, false, StudioColors.AccentCyan, onLoopCut)
+            DockButton(stringResource(R.string.tools), Icons.Rounded.Build, toolsOpen, Color(0xFFA78BFA), onToggleMeshTools)
 
             Box {
-                DockButton("Add", Icons.Rounded.AddBox, false, StudioColors.AccentGreen) { addOpen = true }
+                DockButton(stringResource(R.string.add), Icons.Rounded.AddBox, false, StudioColors.AccentGreen) { addOpen = true }
                 DropdownMenu(expanded = addOpen, onDismissRequest = { addOpen = false }) {
                     PrimitiveType.entries.forEach { p ->
                         DropdownMenuItem(text = { Text(p.label) }, onClick = { addOpen = false; onAddPrimitive(p) })
@@ -245,9 +265,9 @@ fun BottomToolDock(
                 }
             }
 
-            DockButton("Scene", Icons.Rounded.Layers, false, StudioColors.TextPrimary, onOpenOutliner)
-            DockButton("Color", Icons.Rounded.Palette, false, Color(0xFFFB923C), onOpenMaterials)
-            DockButton("Delete", Icons.Rounded.DeleteOutline, false, StudioColors.AccentRed, onDelete)
+            DockButton(stringResource(R.string.scene), Icons.Rounded.Layers, false, StudioColors.TextPrimary, onOpenOutliner)
+            DockButton(stringResource(R.string.color), Icons.Rounded.Palette, false, Color(0xFFFB923C), onOpenMaterials)
+            DockButton(stringResource(R.string.delete), Icons.Rounded.DeleteOutline, false, StudioColors.AccentRed, onDelete)
         }
     }
 }

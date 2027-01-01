@@ -1,7 +1,10 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.sazeri.thumbmesh.R
 import com.sazeri.thumbmesh.core.numberFromReadout
 import com.sazeri.thumbmesh.core.modelValue
+import com.sazeri.thumbmesh.core.Quantity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +47,7 @@ import com.sazeri.thumbmesh.ui.theme.StudioColors
 fun NumericPill(
     label: String,
     valueText: String,
+    quantity: Quantity,
     modifier: Modifier = Modifier,
     modalOp: ModalOpState? = null,
     onScrubStart: () -> Unit,
@@ -158,7 +162,7 @@ fun NumericPill(
                         .clickable(onClick = onCancelModal),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = StudioColors.AccentRed, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cancel), tint = StudioColors.AccentRed, modifier = Modifier.size(18.dp))
                 }
             }
 
@@ -194,14 +198,14 @@ fun NumericPill(
                         .clickable(onClick = onConfirmModal),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Check, contentDescription = "Confirm", tint = StudioColors.BgDeep, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.confirm), tint = StudioColors.BgDeep, modifier = Modifier.size(20.dp))
                 }
             }
         }
     }
 
     if (showDialog) {
-        val number = textInput.modelValue()?.takeIf { value ->
+        val number = textInput.modelValue(quantity)?.takeIf { value ->
             value.isFinite() && when (modalOp?.kind) {
                 ModalOpKind.Inset -> value in 0.02f..0.9f
                 ModalOpKind.LoopCut -> value in 0.05f..0.95f
@@ -211,7 +215,7 @@ fun NumericPill(
         }
         AlertDialog(
             onDismissRequest = { showDialog = false },
-            title = { Text("Exact $label") },
+            title = { Text(stringResource(R.string.exact_value, label)) },
             text = {
                 Box {
                     OutlinedTextField(
@@ -219,8 +223,17 @@ fun NumericPill(
                         onValueChange = { textInput = it },
                         singleLine = true,
                         isError = number == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        label = { Text(if (number == null) "Enter a valid value" else "Value") }
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                        label = { Text(androidx.compose.ui.res.stringResource(
+                            if (number == null) com.sazeri.thumbmesh.R.string.invalid_value else com.sazeri.thumbmesh.R.string.value)) },
+                        supportingText = {
+                            Text(when (quantity) {
+                                Quantity.Length -> "m · cm · mm"
+                                Quantity.Angle -> "° · deg · rad"
+                                Quantity.Ratio -> "× · %"
+                                Quantity.Scalar -> ""
+                            })
+                        }
                     )
                 }
             },
@@ -228,10 +241,10 @@ fun NumericPill(
                 TextButton(enabled = number != null, onClick = {
                     number?.let { onCommitExact(it) }
                     showDialog = false
-                }) { Text("Apply") }
+                }) { Text(stringResource(R.string.apply)) }
             },
             dismissButton = {
-                TextButton(onClick = { showDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showDialog = false }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }

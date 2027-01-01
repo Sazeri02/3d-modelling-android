@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity() {
                                     if (copy == null) problem = "No readable prior save was found."
                                     else { bind(copy); inGallery = false }
                                 }
-                            }) { Text("Recover copy") }
+                            }) { Text(androidx.compose.ui.res.stringResource(R.string.save_as_copy)) }
                         }
                     )
                 }

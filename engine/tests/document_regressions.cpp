@@ -264,7 +264,57 @@ static void extrusionPreviews() {
     std::cout << "360 absolute extrusion previews matched fresh operations\n";
 }
 
+static void sharedSceneBudget() {
+    // One 36-triangle array fits. Two such arrays must compete for the same
+    // 60-unit scene allowance, regardless of evaluation order or prior caches.
+    Scene scene;
+    scene.evaluationBudgetBytes = 60 * 768;
+    const auto stack = scene.addModifier(1, ModifierType::Array);
+    REQUIRE(scene.ensureEvaluated(1).triangleCount() == 36);
+    const auto copy = scene.duplicateObject(1);
+    REQUIRE(scene.findObject(copy)->evaluatedMesh.faces.empty());
+    for (auto id : {copy, 1u}) {
+        REQUIRE(scene.ensureEvaluated(id).evaluationFailed);
+        REQUIRE(scene.findObject(id)->budgetLimited);
+        REQUIRE(scene.ensureEvaluated(id).triangleCount() == 12);
+    }
+    REQUIRE(!scene.applyModifier(1, stack));
+    REQUIRE(!io::exportGLB(scene, "over-budget.glb"));
+    REQUIRE(io::saveProject(scene, "over-budget.tmesh"));
+    Scene restored;
+    restored.evaluationBudgetBytes = 60 * 768;
+    REQUIRE(io::loadProject("over-budget.tmesh", restored));
+    for (auto id : {1u, copy}) {
+        REQUIRE(restored.ensureEvaluated(id).evaluationFailed);
+        REQUIRE(restored.findObject(id)->budgetLimited);
+        REQUIRE(restored.findObject(id)->modifiers.size() == 1);
+    }
+    restored.evaluationBudgetBytes = 72 * 768;
+    REQUIRE(restored.totalTriangles() == 72);
+    REQUIRE(!restored.findObject(1)->budgetLimited && !restored.findObject(copy)->budgetLimited);
+    restored.evaluationBudgetBytes = 60 * 768;
+    REQUIRE(restored.totalTriangles() == 24);
+    REQUIRE(restored.deleteObject(copy));
+    REQUIRE(restored.ensureEvaluated(1).triangleCount() == 36);
+    REQUIRE(restored.applyModifier(1, stack));
+    REQUIRE(restored.activeObject()->modifiers.empty());
+    REQUIRE(io::exportGLB(restored, "within-budget.glb"));
+
+    // A hidden operand still costs memory. Removing its live stack must
+    // release the unused expansion allowance without deleting its geometry.
+    scene.findObject(copy)->visible = false;
+    REQUIRE(scene.ensureEvaluated(1).evaluationFailed);
+    REQUIRE(scene.removeModifier(copy, scene.findObject(copy)->modifiers[0].id));
+    REQUIRE(!scene.ensureEvaluated(1).evaluationFailed);
+    scene.evaluationBudgetBytes = 47 * 768;
+    REQUIRE(scene.ensureEvaluated(1).evaluationFailed);
+    scene.evaluationBudgetBytes = 48 * 768;
+    REQUIRE(!scene.ensureEvaluated(1).evaluationFailed);
+    std::cout << "Scene budget, hidden geometry, cold load and recovery passed\n";
+}
+
 int main() {
+    sharedSceneBudget();
     extrusionPreviews();
     durableProjects();
     transformAndCancel();

@@ -81,6 +81,11 @@ struct SceneObject {
     mutable Mesh evaluatedMesh;
     mutable bool evalDirty = true;
     mutable uint64_t evalVersion = 1;
+    // Transient resource accounting, never serialized with the model.
+    mutable size_t baseTriangles = 0;
+    mutable uint64_t countedTopology = 0;
+    mutable size_t lastAllowance = 0;
+    mutable bool budgetLimited = false;
 
     Mat4 localMatrix() const;
     void markDirty();
@@ -138,7 +143,7 @@ public:
     Scene();
 
     void resetWithDefaultCube();
-    // Budget for one evaluated mesh, including estimated temporary and GPU buffers.
+    // Shared scene allowance for modifier evaluation, temporary and GPU buffers.
     size_t evaluationBudgetBytes = 128u*1024*1024;
     void clear();
 
@@ -199,6 +204,7 @@ public:
     uint32_t nextMaterialId() const { return nextMaterialId_; }
 
 private:
+    size_t stackAllowance(const SceneObject& owner) const;
     const Mesh& ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uint32_t>& evalStack) const;
 
     uint32_t nextObjectId_ = 1;

@@ -1479,9 +1479,12 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
         else selCount = 1;
     }
 
-    bool failed = false;
-    for (const auto& obj : g_scene.objects)
-        if (obj.visible && g_scene.ensureEvaluated(obj.id).evaluationFailed) failed = true;
+    bool failed = false, limited = false;
+    for (const auto& obj : g_scene.objects) {
+        if (!obj.visible) continue;
+        if (g_scene.ensureEvaluated(obj.id).evaluationFailed) failed = true;
+        if (obj.budgetLimited) limited = true;
+    }
     ss << "SCHEMA|1\n";
     ss << "HEADER|" << escapeField(g_scene.name) << "|" << g_scene.activeObjectId << "|"
        << static_cast<int>(g_scene.selectMode) << "|" << g_scene.totalTriangles() << "|"
@@ -1490,7 +1493,8 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
        << escapeField(g_history.redoLabel()) << "|" << (g_renderer.camera.orthographic ? 1 : 0) << "|"
        << static_cast<int>(g_scene.pivotMode) << "|" << static_cast<int>(g_scene.transformOrientation) << "|"
        << selCount << "|" << g_revision << "|" << g_historyDiscarded << "|" << failed
-       << "|" << g_scene.cursor3D.x << "|" << g_scene.cursor3D.y << "|" << g_scene.cursor3D.z << "\n";
+       << "|" << g_scene.cursor3D.x << "|" << g_scene.cursor3D.y << "|" << g_scene.cursor3D.z
+       << "|" << (limited ? g_scene.evaluationBudgetBytes / (1024 * 1024) : 0) << "\n";
 
     if (const auto* active = g_scene.activeObject()) {
         const Mesh& evaluated = g_scene.ensureEvaluated(active->id);

@@ -14,8 +14,26 @@ fun String.normalizedNumber(): String = buildString {
 
 private val decimalPattern = Regex("""[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?""")
 
-fun String.modelValue(): Float? = normalizedNumber().takeIf { decimalPattern.matches(it) }
-    ?.toFloatOrNull()?.takeIf { it.isFinite() }
+enum class Quantity { Scalar, Length, Angle, Ratio }
+
+/** Unsuffixed input keeps the editor's native units, metres, degrees and ratios. */
+fun String.modelValue(quantity: Quantity = Quantity.Scalar): Float? {
+    val text = normalizedNumber()
+    val number = decimalPattern.matchAt(text, 0) ?: return null
+    val factor = when (text.substring(number.value.length).trim().lowercase()) {
+        "" -> 1.0
+        "m", "م" -> if (quantity == Quantity.Length) 1.0 else return null
+        "cm", "سم" -> if (quantity == Quantity.Length) 0.01 else return null
+        "mm", "مم" -> if (quantity == Quantity.Length) 0.001 else return null
+        "°", "deg" -> if (quantity == Quantity.Angle) 1.0 else return null
+        "rad" -> if (quantity == Quantity.Angle) 180.0 / Math.PI else return null
+        "%", "٪" -> if (quantity == Quantity.Ratio) 0.01 else return null
+        "×", "x" -> if (quantity == Quantity.Ratio) 1.0 else return null
+        else -> return null
+    }
+    val value = number.value.toDoubleOrNull() ?: return null
+    return (value * factor).toFloat().takeIf { it.isFinite() && (it != 0f || value == 0.0) }
+}
 
 fun String.numberFromReadout(): String =
     decimalPattern.find(normalizedNumber())?.value.orEmpty()

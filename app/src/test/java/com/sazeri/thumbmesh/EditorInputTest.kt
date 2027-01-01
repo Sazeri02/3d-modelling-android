@@ -24,6 +24,19 @@ class EditorInputTest {
         assertEquals(listOf(119, -1, 240, -2, 300), results)
     }
 
+    @Test fun unitSuffixesRespectDimensionAndLocale() {
+        for (s in listOf("0.125 m", "12,5cm", "125 mm", "١٢٥ مم", "1.25e2 MM"))
+            assertEquals(.125f, requireNotNull(s.modelValue(Quantity.Length)), 1e-6f)
+        assertEquals(-90f, requireNotNull("−1,5707963 rad".modelValue(Quantity.Angle)), 1e-4f)
+        assertEquals(20f, requireNotNull("20°".modelValue(Quantity.Angle)), 0f)
+        for (s in listOf("٧٥٪", "75 %", "0,75×", "0.75x"))
+            assertEquals(.75f, requireNotNull(s.modelValue(Quantity.Ratio)), 1e-6f)
+        for (s in listOf("1°", "3%", "125mm2", "1 m 2 cm", "1e77 mm", "1e-44 mm"))
+            assertNull(s.modelValue(Quantity.Length))
+        assertNull("2m".modelValue(Quantity.Angle))
+        assertNull("2rad".modelValue(Quantity.Ratio))
+    }
+
     @Test fun decimalSeparatorsAndScientificNotation() {
         for (s in listOf("-0.125", " −0,125 ", "\u061c-٠٫١٢٥", "-1,25e-1", "-.125"))
             assertEquals(-.125f, requireNotNull(s.modelValue()), 1e-6f)

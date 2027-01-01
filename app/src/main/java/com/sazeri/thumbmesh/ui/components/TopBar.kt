@@ -1,5 +1,7 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.sazeri.thumbmesh.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,7 +78,7 @@ fun TopBar(
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         IconButton(onClick = onOpenGallery, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Rounded.Folder, contentDescription = "Projects", tint = StudioColors.TextPrimary, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Folder, contentDescription = stringResource(R.string.projects), tint = StudioColors.TextPrimary, modifier = Modifier.size(20.dp))
         }
 
         Text(
@@ -92,7 +94,7 @@ fun TopBar(
         IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(48.dp)) {
             Icon(
                 Icons.AutoMirrored.Rounded.Undo,
-                contentDescription = "Undo",
+                contentDescription = stringResource(R.string.undo),
                 tint = if (canUndo) StudioColors.TextPrimary else StudioColors.TextMuted.copy(alpha = 0.35f),
                 modifier = Modifier.size(20.dp)
             )
@@ -100,7 +102,7 @@ fun TopBar(
         IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(48.dp)) {
             Icon(
                 Icons.AutoMirrored.Rounded.Redo,
-                contentDescription = "Redo",
+                contentDescription = stringResource(R.string.redo),
                 tint = if (canRedo) StudioColors.TextPrimary else StudioColors.TextMuted.copy(alpha = 0.35f),
                 modifier = Modifier.size(20.dp)
             )
@@ -125,7 +127,7 @@ fun TopBar(
             IconButton(onClick = onToggleWire, modifier = Modifier.size(48.dp)) {
                 Icon(
                     Icons.Rounded.GridOn,
-                    contentDescription = "Wireframe",
+                    contentDescription = stringResource(R.string.wireframe),
                     tint = if (wireOverlay) StudioColors.AccentCyan else StudioColors.TextMuted,
                     modifier = Modifier.size(18.dp)
                 )
@@ -137,7 +139,7 @@ fun TopBar(
                 Icon(Icons.Rounded.IosShare, contentDescription = androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.file_menu), tint = StudioColors.AccentAmber, modifier = Modifier.size(20.dp))
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(text = { Text("Save Project") }, onClick = { menuOpen = false; onSave() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.save_project)) }, onClick = { menuOpen = false; onSave() })
                 DropdownMenuItem(text = { Text("Export GLB (glTF 2.0)") }, onClick = { menuOpen = false; onExportGLB() })
                 DropdownMenuItem(text = { Text("Export OBJ + MTL") }, onClick = { menuOpen = false; onExportOBJ() })
                 DropdownMenuItem(text = { Text("Export STL (millimeters)") }, onClick = { menuOpen = false; onExportSTL() })

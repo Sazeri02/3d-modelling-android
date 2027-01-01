@@ -12,6 +12,7 @@ Mat4 SceneObject::localMatrix() const {
 
 void SceneObject::markDirty() {
     evalDirty = true;
+    countedTopology = 0;
     ++evalVersion;
 }
 
@@ -105,7 +106,18 @@ uint32_t Scene::duplicateObject(uint32_t id) {
     const SceneObject* src = findObject(id);
     if (!src) return 0;
 
-    SceneObject copy = *src;
+    // Only clone authored data. Duplicating the expanded mesh and its
+    // adjacency cache can exhaust memory before the next budget check.
+    SceneObject copy;
+    copy.parentId = src->parentId;
+    copy.position = src->position;
+    copy.rotationDeg = src->rotationDeg;
+    copy.scale = src->scale;
+    copy.visible = src->visible;
+    copy.locked = src->locked;
+    copy.defaultMaterialIndex = src->defaultMaterialIndex;
+    copy.baseMesh = src->baseMesh;
+    copy.modifiers = src->modifiers;
     copy.id = nextObjectId_++;
     copy.name = src->name + " Copy";
     copy.position += Vec3{0.6f, 0.0f, 0.0f};
@@ -465,6 +477,34 @@ bool Scene::reorderModifier(uint32_t objectId, uint32_t modId, int deltaIndex) {
     return true;
 }
 
+namespace {
+// Conservative charge for topology, working copies, split vertices and uploads.
+// This limits modifier growth, not the size of pre-existing authored meshes.
+constexpr size_t bytesPerTriangle = 768;
+size_t geometryUnits(const Mesh& mesh) {
+    return std::max(mesh.triangleCount(), (mesh.vertices.size() + 1) / 2);
+}
+} // namespace
+
+size_t Scene::stackAllowance(const SceneObject& owner) const {
+    // Reserve every base mesh first, including hidden Boolean operands. Share
+    // remaining capacity equally between live stacks. Do not use cache occupancy
+    // here: evaluating in a different order must not change the result.
+    size_t remaining = evaluationBudgetBytes / bytesPerTriangle;
+    size_t stacks = 0;
+    for (const auto& object : objects) {
+        if (object.countedTopology != object.baseMesh.topologyVersion()) {
+            object.baseTriangles = geometryUnits(object.baseMesh);
+            object.countedTopology = object.baseMesh.topologyVersion();
+        }
+        if (object.baseTriangles > remaining) return 0;
+        remaining -= object.baseTriangles;
+        if (std::any_of(object.modifiers.begin(), object.modifiers.end(),
+                        [](const Modifier& m) { return m.enabled; })) ++stacks;
+    }
+    return (owner.baseTriangles + remaining / std::max<size_t>(1, stacks)) * bytesPerTriangle;
+}
+
 // Estimate the next stage using the actual previous output. The multiplier
 // includes CPU topology, derived adjacency, split vertices and upload buffers.
 static bool fitsBudget(const Mesh& mesh, const Modifier& mod, size_t budget) {
@@ -479,7 +519,7 @@ static bool fitsBudget(const Mesh& mesh, const Modifier& mod, size_t budget) {
         case ModifierType::Boolean: factor = 4; break;
         default: break;
     }
-    return mesh.triangleCount() <= budget/(768u*factor);
+    return geometryUnits(mesh) <= budget / bytesPerTriangle / factor;
 }
 
 bool Scene::applyModifier(uint32_t objectId, uint32_t modId) {
@@ -493,15 +533,18 @@ bool Scene::applyModifier(uint32_t objectId, uint32_t modId) {
 
     // Evaluate all enabled modifiers in exact stack order up through applyIdx so the baked mesh matches the viewport!
     Mesh current = obj->baseMesh;
+    const size_t allowance = stackAllowance(*obj);
     std::unordered_set<uint32_t> evalStack{objectId};
     for (size_t i = 0; i <= applyIdx; ++i) {
         const auto& mod = obj->modifiers[i];
-        if (!mod.enabled || !fitsBudget(current, mod, evaluationBudgetBytes)) return false;
+        if (!mod.enabled || !fitsBudget(current, mod, allowance)) return false;
         Mesh targetLocal;
         const Mesh* targetPtr = nullptr;
         if (mod.type == ModifierType::Boolean && mod.booleanTargetObjectId != 0 && mod.booleanTargetObjectId != objectId) {
             if (findObject(mod.booleanTargetObjectId) && !evalStack.count(mod.booleanTargetObjectId)) {
-                targetLocal = ensureEvaluatedImpl(mod.booleanTargetObjectId, evalStack);
+                const auto& target = ensureEvaluatedImpl(mod.booleanTargetObjectId, evalStack);
+                if (target.evaluationFailed || !fitsBudget(target, mod, allowance)) return false;
+                targetLocal = target;
                 Mat4 toLocal = worldMatrix(objectId).inverse() * worldMatrix(mod.booleanTargetObjectId);
                 bool flipW = (toLocal.determinant3x3() < 0.0f);
                 for (auto& v : targetLocal.vertices) v.pos = toLocal.transformPoint(v.pos);
@@ -514,7 +557,7 @@ bool Scene::applyModifier(uint32_t objectId, uint32_t modId) {
         }
         if (mod.type == ModifierType::Boolean && (!targetPtr || !validBooleanTarget(objectId, mod.booleanTargetObjectId))) return false;
         current = evaluateModifier(current, mod, targetPtr);
-        if (current.evaluationFailed) return false;
+        if (current.evaluationFailed || geometryUnits(current) > allowance / bytesPerTriangle) return false;
     }
 
     obj->baseMesh = std::move(current);
@@ -555,19 +598,25 @@ const Mesh& Scene::ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uin
     static Mesh empty;
     const SceneObject* obj = findObject(objectId);
     if (!obj) return empty;
-    if (!obj->evalDirty) return obj->evaluatedMesh;
+    const size_t allowance = obj->modifiers.empty() ? 0 : stackAllowance(*obj);
+    if (!obj->evalDirty && obj->lastAllowance == allowance) return obj->evaluatedMesh;
     if (evalStack.count(objectId)) {
         // Circular Boolean dependency guard: return base mesh cleanly instead of crashing!
         return obj->baseMesh;
     }
     evalStack.insert(objectId);
+    obj->budgetLimited = false;
+    obj->lastAllowance = allowance;
+    obj->pickIndex.reset();
+    obj->evaluatedMesh = {};
 
     Mesh current = obj->baseMesh;
     current.tagSourceFaces();
 
     for (const auto& mod : obj->modifiers) {
         if (!mod.enabled) continue;
-        if (!fitsBudget(current, mod, evaluationBudgetBytes)) {
+        if (!fitsBudget(current, mod, allowance)) {
+            obj->budgetLimited = true;
             current.evaluationFailed = true;
             break;
         }
@@ -579,7 +628,14 @@ const Mesh& Scene::ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uin
         const Mesh* targetPtr = nullptr;
         if (mod.type == ModifierType::Boolean && mod.booleanTargetObjectId != 0 && mod.booleanTargetObjectId != objectId) {
             if (findObject(mod.booleanTargetObjectId) && !evalStack.count(mod.booleanTargetObjectId)) {
-                Mesh rawTarget = ensureEvaluatedImpl(mod.booleanTargetObjectId, evalStack);
+                const auto& target = ensureEvaluatedImpl(mod.booleanTargetObjectId, evalStack);
+                if (target.evaluationFailed || !fitsBudget(target, mod, allowance)) {
+                    obj->budgetLimited = target.evaluationFailed
+                        ? findObject(mod.booleanTargetObjectId)->budgetLimited : true;
+                    current.evaluationFailed = true;
+                    break;
+                }
+                Mesh rawTarget = target;
                 Mat4 toLocal = worldMatrix(objectId).inverse() * worldMatrix(mod.booleanTargetObjectId);
                 bool flipW = (toLocal.determinant3x3() < 0.0f);
                 for (auto& v : rawTarget.vertices) v.pos = toLocal.transformPoint(v.pos);
@@ -591,7 +647,15 @@ const Mesh& Scene::ensureEvaluatedImpl(uint32_t objectId, std::unordered_set<uin
                 targetPtr = &targetLocal;
             }
         }
-        current = evaluateModifier(current, mod, targetPtr);
+        auto next = evaluateModifier(current, mod, targetPtr);
+        // Boolean intersections and n-gon subdivision can exceed an estimate.
+        // Never publish an oversized result or feed it into another stage.
+        if (geometryUnits(next) > allowance / bytesPerTriangle) {
+            current.evaluationFailed = true;
+            obj->budgetLimited = true;
+            break;
+        }
+        current = std::move(next);
         if (current.evaluationFailed) break;
     }
     current.recomputeNormals();
@@ -635,6 +699,7 @@ void Scene::markObjectAndDependentsDirty(uint32_t objectId, bool transformOnly) 
     std::unordered_set<uint32_t> seen{objectId};
     if (const auto* obj = findObject(objectId); obj && needsGeometry(*obj)) {
         obj->evalDirty = true;
+        obj->countedTopology = 0;
         ++obj->evalVersion;
     }
     for (size_t i = 0; i < queue.size(); ++i) {

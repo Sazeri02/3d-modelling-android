@@ -22,6 +22,34 @@ class DocumentTest {
 
     @org.junit.After fun cleanup() { root.deleteRecursively() }
 
+    @Test fun sharedBudgetSurvivesReopenAndRecoversWithoutLosingTheStack() {
+        try {
+            N.nativeSetMemoryBudget(32)
+            val file = requireNotNull(repo.createProject("Budget", 3))
+            val id = N.getSummary().activeObjectId
+            val sub = N.nativeAddModifier(ModifierType.Subdivision.code)
+            assertTrue(N.nativeUpdateModifierParams(sub, 3, 0, 0f, 0f, 0f, false, false, false))
+            val array = N.nativeAddModifier(ModifierType.Array.code)
+            assertTrue(array > 0)
+            val copy = N.nativeDuplicateObject(id)
+            assertTrue(copy > 0)
+            assertEquals(32, N.getSummary().stoppedAtBudgetMiB)
+            assertTrue(repo.saveCurrent(file))
+            assertTrue(repo.loadProject(file))
+            assertEquals(32, N.getSummary().stoppedAtBudgetMiB)
+            assertTrue(N.nativeDeleteObject(copy))
+            N.nativeSelectObject(id)
+            val resumed = N.getSummary()
+            assertEquals(0, resumed.stoppedAtBudgetMiB)
+            assertFalse(resumed.evaluationFailed)
+            assertEquals(3, resumed.activeModifiers.size)
+            assertEquals(38400, resumed.totalTriangles)
+        } finally {
+            N.nativeSetMemoryBudget(128)
+            N.nativeNewTemplate(0, "Reset")
+        }
+    }
+
     @Test fun longUnicodeNamesAndRecovery() {
         val title = "雪".repeat(55) + "|🐧"
         val first = requireNotNull(repo.createProject(title, 0))

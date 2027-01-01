@@ -230,6 +230,7 @@ data class SceneSummary(
     val revision: Long = 0,
     val historyDiscarded: Boolean = false,
     val evaluationFailed: Boolean = false,
+    val stoppedAtBudgetMiB: Int = 0,
     val name: String = "Untitled Project",
     val activeObjectId: Int = 0,
     val selectMode: SelectMode = SelectMode.Face,
@@ -270,6 +271,7 @@ data class SceneSummary(
             var revision = 0L
             var historyDiscarded = false
             var evaluationFailed = false
+            var stoppedAtBudgetMiB = 0
             val versioned = raw.startsWith("SCHEMA|")
             require(!versioned || raw.startsWith("SCHEMA|1\n")) { "Unsupported scene summary" }
             fun decode(field: String) = if (!versioned) field else field
@@ -302,6 +304,7 @@ data class SceneSummary(
                             revision = p.getOrNull(14)?.toLongOrNull() ?: 0
                             historyDiscarded = p.getOrNull(15) == "1"
                             evaluationFailed = p.getOrNull(16) == "1"
+                            stoppedAtBudgetMiB = p.getOrNull(20)?.toIntOrNull() ?: 0
                             selCount = p[13].toIntOrNull() ?: 0
                         }
                     }
@@ -382,6 +385,7 @@ data class SceneSummary(
                 revision = revision,
                 historyDiscarded = historyDiscarded,
                 evaluationFailed = evaluationFailed,
+                stoppedAtBudgetMiB = stoppedAtBudgetMiB,
                 name = name,
                 activeObjectId = activeId,
                 selectMode = selMode,

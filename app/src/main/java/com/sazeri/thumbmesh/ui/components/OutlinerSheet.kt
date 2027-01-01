@@ -1,6 +1,11 @@
 package com.sazeri.thumbmesh.ui.components
 
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import com.sazeri.thumbmesh.R
 import com.sazeri.thumbmesh.core.modelValue
+import com.sazeri.thumbmesh.core.Quantity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -170,6 +175,7 @@ fun OutlinerSheet(
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (isActive) StudioColors.AccentCyan.copy(alpha = 0.16f) else StudioColors.BgDeep)
                             .border(1.dp, if (isActive) StudioColors.AccentCyan else StudioColors.BorderSubtle, RoundedCornerShape(12.dp))
+                            .semantics { selected = isActive }
                             .clickable { onSelect(obj.id) }
                             .padding(start = 10.dp, end = 2.dp, top = 3.dp, bottom = 3.dp)
                     ) {
@@ -184,12 +190,12 @@ fun OutlinerSheet(
                         }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         IconButton(onClick = { renameTarget = obj; renameText = obj.name }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Rename", tint = StudioColors.TextMuted, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.rename_item, obj.name), tint = StudioColors.TextMuted, modifier = Modifier.size(15.dp))
                         }
                         IconButton(onClick = { onToggleVisible(obj) }, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 if (obj.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                contentDescription = "Visible",
+                                contentDescription = stringResource(if (obj.visible) R.string.hide_item else R.string.show_item, obj.name),
                                 tint = if (obj.visible) StudioColors.TextPrimary else StudioColors.TextMuted,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -197,16 +203,16 @@ fun OutlinerSheet(
                         IconButton(onClick = { onToggleLocked(obj) }, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 if (obj.locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                contentDescription = "Lock",
+                                contentDescription = stringResource(if (obj.locked) R.string.unlock_item else R.string.lock_item, obj.name),
                                 tint = if (obj.locked) StudioColors.AccentAmber else StudioColors.TextMuted,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                         IconButton(onClick = { onDuplicate(obj.id) }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate", tint = StudioColors.TextPrimary, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.duplicate_item, obj.name), tint = StudioColors.TextPrimary, modifier = Modifier.size(15.dp))
                         }
                         IconButton(onClick = { onDelete(obj.id) }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioColors.AccentRed, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.delete_item, obj.name), tint = StudioColors.AccentRed, modifier = Modifier.size(16.dp))
                         }
                         }
                     }
@@ -226,11 +232,18 @@ fun OutlinerSheet(
                     val initial = listOf(active.posX, active.posY, active.posZ, active.rotX, active.rotY,
                         active.rotZ, active.scaleX, active.scaleY, active.scaleZ)
                     var fields by remember(active.id) { mutableStateOf(initial.map { it.toString() }) }
-                    val values = fields.map { it.modelValue() ?: Float.NaN }
+                    val values = fields.mapIndexed { index, text ->
+                        val quantity = when (index / 3) {
+                            0 -> Quantity.Length
+                            1 -> Quantity.Angle
+                            else -> Quantity.Ratio
+                        }
+                        text.modelValue(quantity) ?: Float.NaN
+                    }
                     val valid = values.all { it.isFinite() } && values.drop(6).all { kotlin.math.abs(it) >= .001f }
                     AlertDialog(
                         onDismissRequest = { transformDialog = false },
-                        title = { Text("Local transform") },
+                        title = { Text(stringResource(R.string.local_transform)) },
                         text = {
                             Column(Modifier.verticalScroll(rememberScrollState())) {
                                 listOf("Position (m)", "Rotation (°)", "Scale").forEachIndexed { row, title ->
@@ -241,6 +254,7 @@ fun OutlinerSheet(
                                             OutlinedTextField(value = fields[index], onValueChange = { change ->
                                                 fields = fields.toMutableList().apply { set(index, change) }
                                             }, label = { Text("XYZ"[col].toString()) }, singleLine = true,
+                                                isError = !values[index].isFinite() || (row == 2 && kotlin.math.abs(values[index]) < .001f),
                                                 modifier = Modifier.weight(1f))
                                         }
                                     }
@@ -253,9 +267,9 @@ fun OutlinerSheet(
                                 onUpdateTransform(active.id, values[0],values[1],values[2],values[3],values[4],
                                     values[5],values[6],values[7],values[8])
                                 transformDialog = false
-                            }) { Text("Apply") }
+                            }) { Text(stringResource(R.string.apply)) }
                         },
-                        dismissButton = { TextButton(onClick = { transformDialog = false }) { Text("Cancel") } }
+                        dismissButton = { TextButton(onClick = { transformDialog = false }) { Text(stringResource(R.string.cancel)) } }
                     )
                 }
                 // Transform numeric readout + reset/freeze/origin actions
@@ -361,10 +375,10 @@ fun OutlinerSheet(
                     val t = renameText.trim()
                     if (t.isNotEmpty()) onRename(renameTarget!!.id, t)
                     renameTarget = null
-                }) { Text("Save") }
+                }) { Text(stringResource(R.string.save)) }
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+                TextButton(onClick = { renameTarget = null }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }

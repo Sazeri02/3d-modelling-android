@@ -1,0 +1,4 @@
+<resources>
+    <item name="next_element_action" type="id" />
+    <item name="previous_element_action" type="id" />
+</resources>

@@ -1,5 +1,7 @@
 package com.sazeri.thumbmesh.ui
 
+import androidx.compose.ui.res.stringResource
+import com.sazeri.thumbmesh.R
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -193,13 +195,13 @@ fun GalleryScreen(
                         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                         TextButton(onClick = { onBackup(proj) }) { Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.project_backup)) }
                         IconButton(onClick = { renameTarget = proj; renameTitle = proj.title }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Rename", tint = StudioColors.TextMuted, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.rename_item, proj.title), tint = StudioColors.TextMuted, modifier = Modifier.size(17.dp))
                         }
                         IconButton(onClick = { onDuplicateProject(proj) }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate", tint = StudioColors.TextPrimary, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.duplicate_item, proj.title), tint = StudioColors.TextPrimary, modifier = Modifier.size(17.dp))
                         }
                         IconButton(onClick = { deleting = proj }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioColors.AccentRed, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.delete_item, proj.title), tint = StudioColors.AccentRed, modifier = Modifier.size(17.dp))
                         }
                         }
                     }
@@ -215,7 +217,7 @@ fun GalleryScreen(
                 deleting = null
                 onDeleteProject(project)
             }) { Text("Move to trash") } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } })
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } })
     }
 
     if (showNewDialog) {
@@ -256,7 +258,7 @@ fun GalleryScreen(
                 }) { Text("Create") }
             },
             dismissButton = {
-                TextButton(onClick = { showNewDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showNewDialog = false }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -281,7 +283,7 @@ fun GalleryScreen(
                 }) { Text("Rename") }
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+                TextButton(onClick = { renameTarget = null }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }

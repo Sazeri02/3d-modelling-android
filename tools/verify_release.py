@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import subprocess
 import zipfile
+from release_manifest import write_manifest
 
 project = Path(__file__).resolve().parents[1]
 outputs = project / 'app/build/outputs'
@@ -47,4 +48,5 @@ for path in (apk, aab):
                 found.add(entry.filename.split('/')[-2])
             print(path.name,entry.filename,loads,'aligned LOAD segments')
         assert found == {'arm64-v8a','x86_64'}
+write_manifest(project, sdk, apk, aab, badging)
 print('Packaging checks passed. Signing and device tests are separate gates.')
