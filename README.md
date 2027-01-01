@@ -81,8 +81,8 @@ bash tools/host_gate.sh Release
 bash tools/check_graphics.sh build/engine-Release
 bash tools/host_gate.sh Debug
 bash tools/android_gate.sh
-# Select a disposable test device. The script starts and stops the app.
-ANDROID_SERIAL=emulator-5554 bash tools/device_gate.sh
+# Use a fresh, disposable emulator. This runs the debug and optimized APKs.
+ANDROID_SERIAL=emulator-5554 bash tools/device_gate.sh --with-release
 # This separate loader check requires a 16 KB device.
 ANDROID_SERIAL=emulator-5564 bash tools/check_loader.sh
 ```

@@ -11,6 +11,12 @@ The release output here is unsigned. Keep signing material external. A green bui
 
 The Android gate writes `app/build/reports/runtime.cdx.json` and `app/build/reports/unsigned-build.json`. Archive both with the unsigned binaries. The inventory lists resolved JVM artifacts plus native inputs. Compare its entries with notices and review licenses separately. The build record binds the unsigned outputs to SHA-256 hashes and per-ABI ELF build IDs. Signing changes package hashes, so record new hashes for the signed files as well. The negative checks in `tools/test_release_manifest.py` reject swapped architectures and a bundle from a different build.
 
+### Rehearse the optimized install
+
+After the Android build, run `ANDROID_SERIAL=emulator-5554 bash tools/device_gate.sh --with-release` on a fresh disposable emulator. GitHub runs this on API 28 and on API 35 with 16 KB pages. The script signs temporary copies of the debug APK, its test runner and the unsigned release APK with one disposable identity. It checks every named instrumented test against the Kotlin sources and checks cold start and restart in both builds. It validates four debug GLB exports, then installs the optimized APK over the debug app and verifies the installed file hash and package flags. The runner exercises the 2.0 migration fixture in both builds. Inspect the release results under `app/build/reports/device/release` and `device-api28/release` in the GitHub artifact.
+
+Discard the emulator after the run. The test key is deleted at exit and cannot sign later updates. Omit `--with-release` for a debug-only run on a development emulator. A same-code update checks release behavior. The previous-version upgrade and Play delivery checks below still apply.
+
 ### Release bytecode
 
 The release build uses R8 to remove unused generated Material icons. Name obfuscation and method optimization remain off. Keep the JNI and DTO rules even if the general keep rule changes. The dependency inventory still lists the icon library because it is a build input.
