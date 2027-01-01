@@ -70,3 +70,5 @@ jobs:
           path: |
             app/build/reports/
             app/build/outputs/native-debug-symbols/release/
+            app/build/outputs/mapping/release/mapping.txt
+            app/build/outputs/mapping/release/usage.txt

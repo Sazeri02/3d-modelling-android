@@ -11,6 +11,14 @@ The release output here is unsigned. Keep signing material external. A green bui
 
 The Android gate writes `app/build/reports/runtime.cdx.json` and `app/build/reports/unsigned-build.json`. Archive both with the unsigned binaries. The inventory lists resolved JVM artifacts plus native inputs. Compare its entries with notices and review licenses separately. The build record binds the unsigned outputs to SHA-256 hashes and per-ABI ELF build IDs. Signing changes package hashes, so record new hashes for the signed files as well. The negative checks in `tools/test_release_manifest.py` reject swapped architectures and a bundle from a different build.
 
+### Release bytecode
+
+The release build uses R8 to remove unused generated Material icons. Name obfuscation and method optimization remain off. Keep the JNI and DTO rules even if the general keep rule changes. The dependency inventory still lists the icon library because it is a build input.
+
+The Android gate compares each DEX file in the APK and bundle byte for byte. It checks the public native methods of `NativeEngine` against the Kotlin declarations. Archive the matching R8 reports from `app/build/outputs/mapping/release/` with the build. Investigate any app code in `usage.txt` or changed bridge names before release.
+
+Use the candidate AAB for delivery checks. Generate APKs for the intended device or use the internal testing track. Record which language, density and ABI splits actually installed. Check the non-debuggable package, native loading, model opening, editor controls and a process restart. Test switching languages on a device that initially received only one language. Preserve the original projects and compare the exported files after an update. Local emulator certificates are suitable only for isolated tests.
+
 ## 2. Verify upgrades and devices
 
 Work on copies. Keep an untouched, readable original and record the baseline object counts, bounding boxes, materials and undo cursor. Include a legacy project with a sidecar, a stale sidecar, a truncated document, a long Unicode title, multiple equal titles and a large stack. Test a clean install and an in-place upgrade with the same application ID and signing lineage. Reopen, edit, undo, redo, save, restart, export and restore a portable backup. Do not use uninstall to simulate an upgrade.
