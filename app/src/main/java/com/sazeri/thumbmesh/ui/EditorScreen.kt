@@ -118,6 +118,7 @@ fun EditorScreen(
     var modalOp by remember { mutableStateOf<ModalOpState?>(null) }
 
     var toastText by remember { mutableStateOf<String?>(null) }
+    var showViews by remember { mutableStateOf(false) }
     var showOutliner by remember { mutableStateOf(false) }
     var showMaterials by remember { mutableStateOf(false) }
     var showMeshTools by remember { mutableStateOf(false) }
@@ -245,6 +246,7 @@ fun EditorScreen(
 
     androidx.activity.compose.BackHandler {
         when {
+            showViews -> showViews = false
             modalOp != null -> cancelModalOp()
             radialVisible || showMeshTools || showMaterials || showOutliner || editingModifierId != null -> {
                 radialVisible = false
@@ -398,6 +400,7 @@ fun EditorScreen(
     }
 
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 460
+    LaunchedEffect(compact) { if (!compact) showViews = false }
     var showPivot by remember { mutableStateOf(false) }
     var showShortcuts by remember { mutableStateOf(false) }
     if (showShortcuts) androidx.compose.material3.AlertDialog(
@@ -411,7 +414,6 @@ fun EditorScreen(
         showPivot = false
         checked("Pivot updated", "Cannot update pivot") { NativeEngine.nativeSetPivotPoint(coords[0], coords[1], coords[2]) }
     }
-    var showViews by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize().background(StudioColors.BgDeep)) {
         // Full-bleed OpenGL ES 3.2 Studio Viewport
         AndroidView(
@@ -557,8 +559,8 @@ fun EditorScreen(
 
             // Right-aligned live-rotating 3D orientation gizmo, Persp/Ortho & poly health readout
             Box(modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp)) {
-                if (compact) androidx.compose.material3.TextButton(onClick = { showViews = !showViews }) {
-                    Text(if (showViews) "Hide views" else "Views")
+                if (compact && showViews) androidx.compose.material3.TextButton(onClick = { showViews = false }) {
+                    Text("Done")
                 }
                 if (!compact || showViews) AxisRulerHud(
                     cameraBasis = cameraBasis,
@@ -587,7 +589,7 @@ fun EditorScreen(
                         }
                     },
                     onViewPreset = { preset -> runGL(refreshSummary = false) { NativeEngine.nativeSetViewPreset(preset) } },
-                    modifier = Modifier.align(Alignment.TopEnd)
+                    modifier = Modifier.align(Alignment.TopEnd).padding(start = if (compact) 96.dp else 0.dp)
                 )
             }
         }
@@ -620,7 +622,7 @@ fun EditorScreen(
         ) {
             // Live transform readout OR interactive modal operation HUD!
             val curModal = modalOp
-            if (curModal != null || activeTool.isTransform) {
+            if (!(compact && showViews) && (curModal != null || activeTool.isTransform)) {
                 val pillValue = when {
                     curModal != null -> {
                         val unit = if (curModal.kind.unit.isNotEmpty()) " ${curModal.kind.unit}" else ""
@@ -763,7 +765,8 @@ fun EditorScreen(
                 )
             }
 
-            if (!(compact && (showOutliner || showMeshTools || showMaterials || editingModifier != null || modalOp != null))) BottomToolDock(
+            if (!(compact && (showViews || showOutliner || showMeshTools || showMaterials || editingModifier != null || modalOp != null))) BottomToolDock(
+                openViews = if (compact) ({ showViews = true }) else null,
                 selectMode = summary.selectMode,
                 selectAction = selectAction,
                 activeTool = activeTool,

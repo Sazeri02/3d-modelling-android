@@ -100,6 +100,10 @@ struct InteractiveSession {
     bool previewValid = false;
     std::vector<uint32_t> affectedVertices;
     Mesh baseSnapshot;
+    // Absolute world-space motion of cap vertices after the first extrusion.
+    std::vector<ops::ExtrusionPoint> extrusion;
+    Mat4 extrusionWorld{};
+    uint64_t extrusionVersion = 0;
     Vec3 origObjPos{};
     Vec3 origObjRotDeg{};
     Vec3 origObjScale{1, 1, 1};

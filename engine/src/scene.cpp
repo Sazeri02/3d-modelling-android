@@ -860,6 +860,25 @@ bool Scene::updateModalOpSession(float primaryValue, float secondaryValue, int i
     SceneObject* obj = findObject(session.targetObjectId);
     if (!obj || obj->locked) return false;
 
+    // A distance change never changes the cap or wall connectivity. Reuse
+    // the compacted indices, but always calculate from the original positions.
+    if (session.previewValid && !session.extrusion.empty() &&
+        session.axisLock == axisLock && session.intParam == intParam &&
+        obj->baseMesh.geometryVersion() == session.extrusionVersion &&
+        worldMatrix(obj->id).m == session.extrusionWorld.m) {
+        const auto toLocal = session.extrusionWorld.inverse();
+        for (const auto& point : session.extrusion)
+            obj->baseMesh.vertices[point.index].pos =
+                toLocal.transformPoint(point.origin + point.direction * primaryValue);
+        obj->baseMesh.recomputeNormals();
+        session.extrusionVersion = obj->baseMesh.geometryVersion();
+        session.primaryValue = primaryValue;
+        session.secondaryValue = secondaryValue;
+        session.flagParam = flagParam;
+        markObjectAndDependentsDirty(obj->id);
+        return true;
+    }
+    session.extrusion.clear();
     session.primaryValue = primaryValue;
     session.secondaryValue = secondaryValue;
     session.intParam = intParam;
@@ -894,7 +913,8 @@ bool Scene::updateModalOpSession(float primaryValue, float secondaryValue, int i
                 res = ops::extrudeVertices(obj->baseMesh, dir);
             } else {
                 auto mode = static_cast<ops::ExtrudeMode>(std::clamp(intParam, 0, 2));
-                res = ops::extrudeFaces(obj->baseMesh, primaryValue, axisLock, mode);
+                session.extrusionWorld = worldMatrix(obj->id);
+                res = ops::extrudeFaces(obj->baseMesh, primaryValue, axisLock, mode, &session.extrusion);
             }
             break;
 
@@ -927,6 +947,7 @@ bool Scene::updateModalOpSession(float primaryValue, float secondaryValue, int i
     session.previewValid = res.ok;
     if (!res.ok) obj->baseMesh = session.baseSnapshot;
     else if (physical) convert(worldMatrix(obj->id).inverse());
+    session.extrusionVersion = obj->baseMesh.geometryVersion();
     markObjectAndDependentsDirty(obj->id);
     return res.ok;
 }

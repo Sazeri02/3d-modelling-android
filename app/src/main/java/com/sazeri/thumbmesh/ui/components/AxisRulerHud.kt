@@ -1,6 +1,8 @@
 package com.sazeri.thumbmesh.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,7 +51,7 @@ fun AxisRulerHud(
     ) {
         // Live-rotating 3D Orientation Gizmo + Quick Orthographic View Presets
         Row(
-            modifier = Modifier
+            modifier = Modifier.horizontalScroll(rememberScrollState())
                 .clip(RoundedCornerShape(14.dp))
                 .background(StudioColors.SurfaceGlass)
                 .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(14.dp))
@@ -109,6 +111,7 @@ fun AxisRulerHud(
 
         // Snap + Poly/Selection + Manifold Health Pill
         Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

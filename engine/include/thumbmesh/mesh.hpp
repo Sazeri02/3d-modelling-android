@@ -189,7 +189,7 @@ public:
     float edgeCrease(uint32_t a, uint32_t b) const;
 
     // Remove unused vertices and degenerate faces, remapping all edge sets cleanly.
-    void compact();
+    void compact(std::vector<int32_t>* oldToNew = nullptr);
 
     // Validation, diagnostics, and auto-repair
     bool isValid() const;

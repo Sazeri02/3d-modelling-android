@@ -4,9 +4,9 @@ The audit baseline is [9bd2027](https://github.com/Sazeri02/3d-modelling-android
 
 | Result | All findings | Original P0 | Meaning |
 | --- | ---: | ---: | --- |
-| Verified | 73 | 10 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
+| Verified | 75 | 10 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
 | Guarded | 10 | 2 | An unsupported action is refused, or the product explicitly limits what it claims. |
-| Partial | 8 | 0 | Changes reduce the problem. Additional implementation, specific device coverage or operational sign-off remains. |
+| Partial | 6 | 0 | Changes reduce the problem. Additional implementation, specific device coverage or operational sign-off remains. |
 
 This is an engineering assessment. Production approval still depends on the [release checklist](RELEASE.md). A successful fixture does not establish correctness for all models. In particular, the editor makes no guarantee of printable solids or universal asset interchange.
 
@@ -123,7 +123,7 @@ This is an engineering assessment. Production approval still depends on the [rel
 | P02 | P1 | Object motion rebuilds and uploads mesh data | Verified | Object motion reuses local geometry. A 128×128 grid drag in object mode issued zero static buffer uploads. A change of edit mode can still rebuild buffers. |
 | P03 | P1 | Changing one material or display mode invalidates unrelated objects | Verified | Material hashes track used slots. Editing an unused material, orbiting and changing shading modes produced no static uploads in the GL trace. |
 | P04 | P1 | A tiny project can expand to a large working set without warning | Partial | A device-aware expansion estimate refused the next stage at 51,200 triangles in the audited stack. A tiny-budget test checks refusal and stack preservation. There is no hard whole-process cap. |
-| P05 | P1 | Continuous modeling and slider previews rebuild too much work | Partial | Coalesce absolute previews and commit sliders on release. A JVM test exercises 120 updates with one pending task and ordered commit and cancel. A single update still rebuilds geometry. Large selections need incremental evaluation and frame timing. |
+| P05 | P1 | Continuous modeling and slider previews rebuild too much work | Verified | Coalesce 120 inputs with ordered commit and cancel. Reuse cap and wall topology during face extrusion. All 360 updates matched fresh operations. Median host CPU time on a 16,384-face grid fell from 9.33 to 1.98 ms for that step. Other tools can still rebuild geometry. |
 | P06 | P1 | The main thread waits for native evaluation and directory scans | Verified | Move summary and directory work off the UI thread. Cache diagnostics by object, evaluation and transform. Android tests check dimensions after preview, cancellation, undo and reload. Sustained frame timing needs physical devices. |
 | P07 | P1 | Saving can block rendering and lifecycle transitions | Verified | Pause schedules IO. Repeated saves skip identical revisions. Normal checkpoints retain immutable compressed history and decompress and write outside the scene lock. Tests cover preview saves and previous generations. Undo, rename and oversized snapshots still require fresh capture under lock. |
 
@@ -132,9 +132,9 @@ This is an engineering assessment. Production approval still depends on the [rel
 | ID | Priority | Original finding | Result | Change, evidence and limits |
 | --- | --- | --- | --- | --- |
 | U01 | P1 | On a short screen the gallery leaves almost no room for projects | Verified | A single scrolling gallery contains the header, templates and projects. A short landscape window no longer reserves fixed header height above a separate list. Tested on the API 28 emulator. |
-| U02 | P1 | Large text causes labels to break and controls to overlap | Partial | Compact controls, scrollable rows and single-line labels were checked at 1.5× in landscape. Long titles can truncate. A wider 2×, RTL and split-window audit remains. |
+| U02 | P1 | Large text causes labels to break and controls to overlap | Partial | Tests at 1.5× and 2× exposed crowded labels and a hidden Views button. Use padded scrollable rows and move compact Views into the dock. At narrow widths shading and wireframe move to the file menu. Long translations, RTL and split-window coverage are outstanding. |
 | U03 | P1 | Critical controls lack a reliable accessible interaction path | Partial | Viewport click, accessibility scroll actions and element announcements provide a selection path. Important controls have larger targets. Lint no longer flags the missing click path. TalkBack and switch access still require manual verification. |
-| U04 | P1 | Back navigation and state restoration can abandon an active edit | Partial | Back cancels previews and closes sheets first. Requested identity and key tool state survive recreation. Restart was checked. Live unconfirmed edits are discarded on process loss. Real task restoration during provider access remains to test. |
+| U04 | P1 | Back navigation and state restoration can abandon an active edit | Verified | Route Back through previews, sheets, gallery and editor. Save the project key and tool state. Emulator tests exercised editor to gallery and back, rotation, font changes and a cold restart. Unconfirmed edits are discarded on process loss. A live provider during task eviction remains a release check. |
 | U05 | P1 | Editable projects have no explicit portable backup or restore workflow | Verified | Gallery backup writes a standalone file and restore creates a different ID. Android FileProvider tests verify undo and redo after restoring an imported mesh. |
 | U06 | P1 | Some failed operations still announce success | Verified | Failed edits no longer announce success for apply, material assignment, freeze, join and deletion. A locked-target test checks refusal and unchanged history. Share reports handoff only. Some commands still return a Boolean without a detailed reason. |
 | U07 | P2 | Precision work is hard to inspect and repeat | Verified | Editable numeric TRS, world dimensions, pivot point, frame all, bridge segments, Poke offset and XYZ bisect controls. Device tests verify numeric changes and pivot history. Arbitrary cutting planes and a full repeat-last system are outside this change. |

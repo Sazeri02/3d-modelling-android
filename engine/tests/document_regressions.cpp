@@ -232,7 +232,40 @@ static void exchange() {
     REQUIRE(!m.diagnose().watertight);
 }
 
+static void extrusionPreviews() {
+    for (int mode = 0; mode <= 2; ++mode) {
+        Scene base;
+        REQUIRE(base.setObjectTransform(1, {2, -3, 1}, {17, 31, 48}, {-2, .6f, 3}));
+        auto live = base;
+        REQUIRE(live.beginSession(ModalOpType::Extrude, AxisLock::Free));
+        for (int i = 0; i < 120; ++i) {
+            const float distance = (i % 2 ? -1.f : 1.f) * (.01f + i * .002f);
+            auto fresh = base;
+            const AxisLock axis = i < 60 ? AxisLock::Free : AxisLock::Y;
+            const int style = i < 90 ? mode : (mode + 1) % 3;
+            REQUIRE(fresh.beginSession(ModalOpType::Extrude, axis));
+            REQUIRE(fresh.updateModalOpSession(distance, 0, style, false, axis));
+            auto version = live.activeObject()->baseMesh.geometryVersion();
+            REQUIRE(live.updateModalOpSession(distance, 0, style, false, axis));
+            REQUIRE(!live.session.extrusion.empty());
+            auto& a = live.activeObject()->baseMesh;
+            auto& b = fresh.activeObject()->baseMesh;
+            if (i != 0 && i != 60 && i != 90) REQUIRE(a.geometryVersion() == version + 1);
+            REQUIRE(a.faces.size() == b.faces.size() && a.vertices.size() == b.vertices.size());
+            for (size_t j = 0; j < a.faces.size(); ++j) REQUIRE(a.faces[j].verts == b.faces[j].verts);
+            for (size_t j = 0; j < a.vertices.size(); ++j) {
+                REQUIRE((a.vertices[j].pos - b.vertices[j].pos).length() < 1e-6f);
+                REQUIRE((a.vertices[j].normal - b.vertices[j].normal).length() < 1e-6f);
+            }
+        }
+        REQUIRE(live.cancelSession());
+        REQUIRE(live.activeObject()->baseMesh.faces.size() == 6);
+    }
+    std::cout << "360 absolute extrusion previews matched fresh operations\n";
+}
+
 int main() {
+    extrusionPreviews();
     durableProjects();
     transformAndCancel();
     dependencies();

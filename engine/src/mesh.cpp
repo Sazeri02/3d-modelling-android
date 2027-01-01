@@ -612,7 +612,7 @@ float Mesh::edgeCrease(uint32_t a, uint32_t b) const {
     return (it != edgeCreases.end()) ? it->second : 0.0f;
 }
 
-void Mesh::compact() {
+void Mesh::compact(std::vector<int32_t>* oldToNew) {
     // Strip consecutive duplicates inside each face and drop degenerate faces.
     for (auto& f : faces) {
         std::vector<uint32_t> cleaned;
@@ -679,6 +679,7 @@ void Mesh::compact() {
     selectedEdges = remapEdgeSet(selectedEdges);
     sharpEdges = remapEdgeSet(sharpEdges);
     edgeCreases = std::move(newCreases);
+    if (oldToNew) *oldToNew = std::move(remap);
     markTopologyDirty();
     recomputeNormals();
 }

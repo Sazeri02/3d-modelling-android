@@ -22,7 +22,13 @@ OpResult rotateSelection(Mesh& mesh, SelectMode mode, const Vec3& pivot, const V
 OpResult scaleSelection(Mesh& mesh, SelectMode mode, const Vec3& pivot, const Vec3& scaleFactor, AxisLock axis = AxisLock::Free);
 
 // Core hard-surface polygon modeling operations.
-OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis = AxisLock::Free, ExtrudeMode extrudeMode = ExtrudeMode::Region);
+struct ExtrusionPoint {
+    uint32_t index;
+    Vec3 origin, direction;
+};
+OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis = AxisLock::Free,
+                      ExtrudeMode extrudeMode = ExtrudeMode::Region,
+                      std::vector<ExtrusionPoint>* motion = nullptr);
 OpResult extrudeEdges(Mesh& mesh, const Vec3& delta);
 OpResult extrudeVertices(Mesh& mesh, const Vec3& delta);
 OpResult insetFaces(Mesh& mesh, float thickness, float depth = 0.0f, bool individual = false);

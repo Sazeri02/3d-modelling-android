@@ -226,7 +226,21 @@ OpResult scaleSelection(Mesh& mesh, SelectMode mode, const Vec3& pivot, const Ve
     return {true, static_cast<uint32_t>(verts.size()), "Scaled selection"};
 }
 
-OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode extrudeMode) {
+OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode extrudeMode,
+                      std::vector<ExtrusionPoint>* motion) {
+    if (motion) motion->clear();
+    auto finish = [&] {
+        if (!motion) return mesh.compact();
+        std::vector<int32_t> remap;
+        mesh.compact(&remap);
+        for (auto& point : *motion) {
+            if (remap[point.index] < 0) {
+                motion->clear();
+                return;
+            }
+            point.index = static_cast<uint32_t>(remap[point.index]);
+        }
+    };
     std::vector<uint32_t> selFaces;
     for (uint32_t i = 0; i < static_cast<uint32_t>(mesh.faces.size()); ++i) {
         if (mesh.faces[i].selected) selFaces.push_back(i);
@@ -249,6 +263,7 @@ OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode ext
             for (size_t i = 0; i < n; ++i) {
                 uint32_t ov = fCopy.verts[i];
                 topVerts[i] = mesh.addVertex(mesh.vertices[ov].pos + delta, false, mesh.vertices[ov].uv);
+                if (motion) motion->push_back({topVerts[i], mesh.vertices[ov].pos, moveDir});
             }
             mesh.faces[fi].verts = topVerts;
             mesh.faces[fi].selected = true;
@@ -258,7 +273,7 @@ OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode ext
                 mesh.faces[nfi].smooth = fCopy.smooth;
             }
         }
-        mesh.compact();
+        finish();
         return {true, static_cast<uint32_t>(selFaces.size()), "Extruded individual faces"};
     }
 
@@ -309,15 +324,10 @@ OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode ext
     }
     std::unordered_map<uint32_t, uint32_t> dupMap;
     for (uint32_t vi : oldVerts) {
-        Vec3 delta;
-        if (extrudeMode == ExtrudeMode::AlongNormals) {
-            Vec3 vn = vertSelNormal[vi].normalized(avgNormal);
-            // Compensate miter offset slightly for even shell thickness
-            delta = vn * distance;
-        } else {
-            delta = regionMoveDir * distance;
-        }
-        dupMap[vi] = mesh.addVertex(mesh.vertices[vi].pos + delta, false, mesh.vertices[vi].uv);
+        Vec3 direction = extrudeMode == ExtrudeMode::AlongNormals
+                       ? vertSelNormal[vi].normalized(avgNormal) : regionMoveDir;
+        dupMap[vi] = mesh.addVertex(mesh.vertices[vi].pos + direction * distance, false, mesh.vertices[vi].uv);
+        if (motion) motion->push_back({dupMap[vi], mesh.vertices[vi].pos, direction});
     }
 
     for (uint32_t fi : selFaces) {
@@ -334,7 +344,7 @@ OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode ext
     }
 
     // Compact removes orphan vertices if an entire closed shell was extruded.
-    mesh.compact();
+    finish();
     return {true, static_cast<uint32_t>(selFaces.size()), "Extruded faces"};
 }
 

@@ -8,9 +8,22 @@ base=app/build/outputs/apk
 pkg=com.sazeri.thumbmesh
 out=app/build/reports/device
 mkdir -p "$out"
+# Installation can succeed before boot-time dex optimization and package
+# broadcasts complete. Keep a crash trace for a failed instrumentation start.
+save_crash_log() {
+    local result=$?
+    if (( result != 0 )); then
+        adb logcat -b crash -d -t 200 | tee "$out/crash.txt" || true
+        adb logcat -d -t 1200 AndroidRuntime:E ActivityManager:W TestRunner:I '*:S' > "$out/runner.txt" || true
+    fi
+}
+trap save_crash_log EXIT
 adb install -r "$base/debug/app-debug.apk"
 adb install -r "$base/androidTest/debug/app-debug-androidTest.apk"
-adb shell am instrument -w "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/tests.txt"
+if (( $(adb shell getprop ro.build.version.sdk | tr -d '\r') >= 31 )); then
+    adb shell am wait-for-broadcast-idle
+fi
+adb shell am instrument -w -r "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/tests.txt"
 grep -Eq 'OK \([1-9][0-9]* tests\)' "$out/tests.txt"
 for i in 0 1 2 3; do
     adb exec-out run-as "$pkg" cat "cache/template$i.glb" > "$out/template$i.glb"

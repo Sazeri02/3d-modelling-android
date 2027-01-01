@@ -61,6 +61,8 @@ fun TopBar(
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val narrow = config.screenWidthDp < 360 || (config.fontScale > 1.3f && config.screenWidthDp < 480)
 
     Row(
         modifier = modifier
@@ -104,28 +106,30 @@ fun TopBar(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(StudioColors.SurfaceElevated)
-                .clickable(onClick = onCycleShading)
-                .padding(horizontal = 9.dp, vertical = 6.dp)
-        ) {
-            Text(
-                text = shadingMode.label,
-                color = StudioColors.AccentCyan,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
+        if (!narrow) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StudioColors.SurfaceElevated)
+                    .clickable(onClick = onCycleShading)
+                    .padding(horizontal = 9.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = shadingMode.label,
+                    color = StudioColors.AccentCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
 
-        IconButton(onClick = onToggleWire, modifier = Modifier.size(48.dp)) {
-            Icon(
-                Icons.Rounded.GridOn,
-                contentDescription = "Wireframe",
-                tint = if (wireOverlay) StudioColors.AccentCyan else StudioColors.TextMuted,
-                modifier = Modifier.size(18.dp)
-            )
+            IconButton(onClick = onToggleWire, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Rounded.GridOn,
+                    contentDescription = "Wireframe",
+                    tint = if (wireOverlay) StudioColors.AccentCyan else StudioColors.TextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
 
         Box {
@@ -139,6 +143,12 @@ fun TopBar(
                 DropdownMenuItem(text = { Text("Export STL (millimeters)") }, onClick = { menuOpen = false; onExportSTL() })
                 DropdownMenuItem(text = { Text("Import GLB / glTF / OBJ / STL (mm)…") }, onClick = { menuOpen = false; onImportModel() })
                 HorizontalDivider()
+                if (narrow) {
+                    DropdownMenuItem(text = { Text("Shading · ${shadingMode.label}") },
+                        onClick = { menuOpen = false; onCycleShading() })
+                    DropdownMenuItem(text = { Text(if (wireOverlay) "Hide wireframe" else "Show wireframe") },
+                        onClick = { menuOpen = false; onToggleWire() })
+                }
                 DropdownMenuItem(
                     text = { Text(if (showGrid) "Hide Ground Grid" else "Show Ground Grid") },
                     onClick = { menuOpen = false; onToggleGrid() }

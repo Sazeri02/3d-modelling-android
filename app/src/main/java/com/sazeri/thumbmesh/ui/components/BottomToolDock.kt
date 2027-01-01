@@ -66,6 +66,7 @@ fun BottomToolDock(
     axisLock: AxisLock,
     orientation: TransformOrientation,
     toolsOpen: Boolean,
+    openViews: (() -> Unit)?,
     onSelectMode: (SelectMode) -> Unit,
     onCycleSelectAction: () -> Unit,
     onToolSelected: (ToolMode) -> Unit,
@@ -123,7 +124,7 @@ fun BottomToolDock(
                             .background(if (isCurrent) StudioColors.AccentCyan else Color.Transparent)
                             .semantics { selected = isCurrent }
                             .clickable(role = Role.Tab) { onSelectMode(mode) }
-                            .padding(vertical = 7.dp),
+                            .padding(horizontal = 7.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -133,6 +134,15 @@ fun BottomToolDock(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                }
+            }
+
+            if (openViews != null) {
+                Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(10.dp)).background(StudioColors.SurfaceElevated)
+                    .clickable(role = Role.Button, onClick = openViews).padding(horizontal = 9.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text("Views", color = StudioColors.TextPrimary, fontSize = 11.sp, maxLines = 1)
                 }
             }
 
@@ -261,7 +271,8 @@ private fun DockButton(
             .background(bg)
             .border(1.5.dp, border, RoundedCornerShape(14.dp))
             .semantics { if (active) selected = true }
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
