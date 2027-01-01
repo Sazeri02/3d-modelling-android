@@ -56,7 +56,8 @@ jobs:
           sdkmanager 'system-images;android-35;google_apis_ps16k;x86_64'
           echo no | avdmanager create avd -n ps16k -k 'system-images;android-35;google_apis_ps16k;x86_64'
           export ANDROID_SERIAL=emulator-5564 NODE_PATH="$PWD/build/validator/node_modules"
-          "$ANDROID_HOME/emulator/emulator" -avd ps16k -port 5564 -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim &
+          # The Google APIs image starts several services on first boot.
+          "$ANDROID_HOME/emulator/emulator" -avd ps16k -memory 4096 -port 5564 -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim &
           trap 'adb emu kill || true' EXIT
           timeout 360 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 5; done'
           bash tools/check_loader.sh

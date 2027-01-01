@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,11 +57,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val kTemplates = listOf(
-    Triple(0, "Hero Cube", "Clean quad starter"),
-    Triple(1, "Sci-Fi Crate", "Beveled hard-surface"),
-    Triple(2, "Sculpt Bust", "Mirror + Sub-D"),
-    Triple(3, "Terrain Patch", "Displaced landscape")
+@Composable
+private fun templates() = listOf(
+    Triple(0, stringResource(R.string.hero_cube), stringResource(R.string.quad_starter)),
+    Triple(1, stringResource(R.string.scifi_crate), stringResource(R.string.beveled_surface)),
+    Triple(2, stringResource(R.string.sculpt_bust), stringResource(R.string.mirror_subd)),
+    Triple(3, stringResource(R.string.terrain_patch), stringResource(R.string.landscape))
 )
 
 @Composable
@@ -78,7 +81,10 @@ fun GalleryScreen(
     onReturnToEditor: () -> Unit
 ) {
     var showNewDialog by remember { mutableStateOf(false) }
-    var newTitle by remember { mutableStateOf("Stylized Prop") }
+    val projectTemplates = templates()
+    val initialTitle = stringResource(R.string.default_title)
+    val fallbackTitle = stringResource(R.string.untitled)
+    var newTitle by remember { mutableStateOf(initialTitle) }
     var selectedTemplate by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf<ProjectMeta?>(null) }
     var renameTarget by remember { mutableStateOf<ProjectMeta?>(null) }
@@ -97,13 +103,13 @@ fun GalleryScreen(
         Column(modifier = Modifier.fillMaxWidth()) {
             Column {
                 Text("ThumbMesh Studio", color = StudioColors.TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                Text("Editable projects · GLB, glTF, OBJ and STL (mm)", color = StudioColors.TextMuted, fontSize = 12.sp)
+                Text(stringResource(R.string.project_formats), color = StudioColors.TextMuted, fontSize = 12.sp)
             }
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            TextButton(onClick = onRestoreBackup) { Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.restore_backup)) }
-            TextButton(onClick = onRestore) { Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.undo_trash)) }
+            TextButton(onClick = onRestoreBackup) { Text(stringResource(R.string.restore_backup)) }
+            TextButton(onClick = onRestore) { Text(stringResource(R.string.undo_trash)) }
             TextButton(enabled = hasActive, onClick = onReturnToEditor) {
-                Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.canvas), color = StudioColors.AccentCyan, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.canvas), color = StudioColors.AccentCyan, fontWeight = FontWeight.Bold)
             }
             }
         }
@@ -116,7 +122,7 @@ fun GalleryScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentCyan)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.new_project), fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.new_project), fontWeight = FontWeight.Bold)
             }
             Button(
                 enabled = hasActive,
@@ -126,17 +132,17 @@ fun GalleryScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = StudioColors.SurfaceElevated)
             ) {
                 Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = StudioColors.AccentAmber)
-                Text(" Append", color = StudioColors.TextPrimary)
+                Text(stringResource(R.string.append), color = StudioColors.TextPrimary)
             }
         }
 
         // Quick-start studio templates
-        Text("Quick Start Templates", color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.templates), color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            kTemplates.forEach { (id, title, subtitle) ->
+            projectTemplates.forEach { (id, title, subtitle) ->
                 Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
@@ -153,7 +159,7 @@ fun GalleryScreen(
         }
 
         Spacer(modifier = Modifier.height(2.dp))
-        Text("Local Projects (${projects.size})", color = StudioColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.local_projects, projects.size), color = StudioColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
 
         }
         if (projects.isEmpty()) {
@@ -168,8 +174,8 @@ fun GalleryScreen(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.ViewInAr, contentDescription = null, tint = StudioColors.AccentCyan, modifier = Modifier.size(44.dp))
-                    Text("No saved projects yet", color = StudioColors.TextPrimary, fontWeight = FontWeight.SemiBold)
-                    Text("Pick a Quick Start template or tap New Project.", color = StudioColors.TextMuted, fontSize = 12.sp)
+                    Text(stringResource(R.string.no_projects), color = StudioColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.choose_template), color = StudioColors.TextMuted, fontSize = 12.sp)
                 }
             }
             }
@@ -187,13 +193,13 @@ fun GalleryScreen(
                         Column {
                             Text(proj.title, color = StudioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "${dateFmt.format(Date(proj.lastModifiedMs))} · ${(proj.sizeBytes / 1024).coerceAtLeast(1)} KB",
+                                stringResource(R.string.project_details, dateFmt.format(Date(proj.lastModifiedMs)), (proj.sizeBytes / 1024).coerceAtLeast(1)),
                                 color = StudioColors.TextMuted,
                                 fontSize = 11.sp
                             )
                         }
                         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                        TextButton(onClick = { onBackup(proj) }) { Text(androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.project_backup)) }
+                        TextButton(onClick = { onBackup(proj) }) { Text(stringResource(R.string.project_backup)) }
                         IconButton(onClick = { renameTarget = proj; renameTitle = proj.title }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.rename_item, proj.title), tint = StudioColors.TextMuted, modifier = Modifier.size(17.dp))
                         }
@@ -211,29 +217,29 @@ fun GalleryScreen(
 
     deleting?.let { project ->
         AlertDialog(onDismissRequest = { deleting = null },
-            title = { Text("Move to trash?") },
+            title = { Text(stringResource(R.string.trash_title)) },
             text = { Text(project.title) },
             confirmButton = { TextButton(onClick = {
                 deleting = null
                 onDeleteProject(project)
-            }) { Text("Move to trash") } },
+            }) { Text(stringResource(R.string.trash_move)) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } })
     }
 
     if (showNewDialog) {
         AlertDialog(
             onDismissRequest = { showNewDialog = false },
-            title = { Text("Create New 3D Project") },
+            title = { Text(stringResource(R.string.create_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = newTitle,
                         onValueChange = { newTitle = it },
                         singleLine = true,
-                        label = { Text("Project name") }
+                        label = { Text(stringResource(R.string.project_name)) }
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        kTemplates.forEach { (id, title, _) ->
+                        projectTemplates.forEach { (id, title, _) ->
                             val sel = selectedTemplate == id
                             Text(
                                 text = title,
@@ -243,7 +249,8 @@ fun GalleryScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (sel) StudioColors.AccentCyan else StudioColors.BgDeep)
-                                    .clickable { selectedTemplate = id }
+                                    .heightIn(min = 48.dp)
+                                    .selectable(selected = sel, role = Role.RadioButton) { selectedTemplate = id }
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
@@ -252,10 +259,10 @@ fun GalleryScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val t = newTitle.trim().ifBlank { "Untitled Project" }
+                    val t = newTitle.trim().ifBlank { fallbackTitle }
                     showNewDialog = false
                     onCreateNew(t, selectedTemplate)
-                }) { Text("Create") }
+                }) { Text(stringResource(R.string.create)) }
             },
             dismissButton = {
                 TextButton(onClick = { showNewDialog = false }) { Text(stringResource(R.string.cancel)) }
@@ -266,13 +273,13 @@ fun GalleryScreen(
     if (renameTarget != null) {
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            title = { Text("Rename Project") },
+            title = { Text(stringResource(R.string.rename_project)) },
             text = {
                 OutlinedTextField(
                     value = renameTitle,
                     onValueChange = { renameTitle = it },
                     singleLine = true,
-                    label = { Text("New name") }
+                    label = { Text(stringResource(R.string.new_name)) }
                 )
             },
             confirmButton = {
@@ -280,7 +287,7 @@ fun GalleryScreen(
                     val t = renameTitle.trim()
                     if (t.isNotEmpty()) onRenameProject(renameTarget!!, t)
                     renameTarget = null
-                }) { Text("Rename") }
+                }) { Text(stringResource(R.string.rename)) }
             },
             dismissButton = {
                 TextButton(onClick = { renameTarget = null }) { Text(stringResource(R.string.cancel)) }

@@ -2,11 +2,14 @@ package com.sazeri.thumbmesh
 
 import android.content.res.Configuration
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.sazeri.thumbmesh.core.NativeEngine
 import com.sazeri.thumbmesh.gl.ViewportView
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -26,6 +29,12 @@ class AccessibilityTest {
         }
         val rtl = context.createConfigurationContext(config)
         assertEquals(View.LAYOUT_DIRECTION_RTL, rtl.resources.configuration.layoutDirection)
+        assertEquals("مصفوفة", rtl.getString(R.string.mod_array))
+        assertEquals("تفعيل مصفوفة", rtl.getString(R.string.modifier_switch, rtl.getString(R.string.mod_array)))
+        assertTrue(rtl.getString(R.string.project_details, "تاريخ", 18L).contains("كيلوبايت"))
+        assertTrue(rtl.getString(R.string.shortcut_keys).contains("القلم"))
+        assertTrue(rtl.getString(R.string.mod_offset, 2.5f, 1.25f).contains("الإزاحة"))
+        assertTrue(rtl.getString(R.string.mod_segments, 4, 0.5f).contains("المقطع"))
         assertEquals("تحديد", rtl.getString(R.string.select))
         assertEquals("حذف مجسم", rtl.getString(R.string.delete_item, "مجسم"))
         assertTrue(rtl.getString(R.string.scene_limit, 32).contains("ذاكرة"))
@@ -38,6 +47,46 @@ class AccessibilityTest {
             for (i in 0 until view.childCount) viewport(view.getChildAt(i))?.let { return it }
         }
         return null
+    }
+
+    private fun checkMouseWheel(activity: ActivityScenario<MainActivity>, view: ViewportView) {
+        fun distance(stopAnimation: Boolean = false): Float {
+            var value = Float.NaN
+            val done = CountDownLatch(1)
+            view.queueEvent {
+                if (stopAnimation) NativeEngine.nativeZoom(1f)
+                value = NativeEngine.getCameraBasis().distance
+                done.countDown()
+            }
+            assertTrue(done.await(45, TimeUnit.SECONDS))
+            assertTrue(value.isFinite() && value > 0f)
+            return value
+        }
+
+        val initial = distance(stopAnimation = true)
+        for (delta in listOf(1f, -1f, 0f)) {
+            activity.onActivity {
+                val pointer = MotionEvent.PointerProperties().apply {
+                    id = 0
+                    toolType = MotionEvent.TOOL_TYPE_MOUSE
+                }
+                val coords = MotionEvent.PointerCoords().apply {
+                    x = view.width / 2f
+                    y = view.height / 2f
+                    setAxisValue(MotionEvent.AXIS_VSCROLL, delta)
+                }
+                val now = SystemClock.uptimeMillis()
+                val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
+                    arrayOf(pointer), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+                try {
+                    assertTrue(view.dispatchGenericMotionEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+            val expected = if (delta > 0) initial / kotlin.math.exp(0.12f) else initial
+            assertEquals(expected, distance(), initial * 0.0001f)
+        }
     }
 
     // Run with a clean emulator and the default project, as in device_gate.sh.
@@ -70,6 +119,7 @@ class AccessibilityTest {
             val next = step(R.id.next_element_action)
             val previous = step(R.id.previous_element_action)
             assertNotEquals(next, previous)
+            checkMouseWheel(activity, view)
             activity.onActivity {
                 view.modalOpActive = true
                 try {

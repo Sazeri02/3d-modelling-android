@@ -1,6 +1,8 @@
 package com.sazeri.thumbmesh.ui
 
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -67,6 +69,7 @@ import com.sazeri.thumbmesh.ui.components.MaterialSheet
 import com.sazeri.thumbmesh.ui.components.MeshToolsSheet
 import com.sazeri.thumbmesh.ui.components.ModifierInspectorCard
 import com.sazeri.thumbmesh.ui.components.ModifierPillStrip
+import com.sazeri.thumbmesh.ui.components.titleResource
 import com.sazeri.thumbmesh.ui.components.NumericPill
 import com.sazeri.thumbmesh.ui.components.OutlinerSheet
 import com.sazeri.thumbmesh.ui.components.RadialPieMenu
@@ -91,6 +94,7 @@ fun EditorScreen(
     onOpenGallery: () -> Unit,
     onImportModel: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var glView by remember { mutableStateOf<ViewportView?>(null) }
@@ -415,9 +419,9 @@ fun EditorScreen(
     var showPivot by remember { mutableStateOf(false) }
     var showShortcuts by remember { mutableStateOf(false) }
     if (showShortcuts) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { showShortcuts = false }, title = { Text("Viewport shortcuts") },
-        text = { Text("Left / Right    Previous / next element\nF    Frame active\nCtrl+A    Select all\nCtrl+Z    Undo\nCtrl+Shift+Z    Redo\nEsc    Cancel\nMouse wheel    Zoom\nPen    Fine selection") },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { showShortcuts = false }) { Text("Close") } })
+        onDismissRequest = { showShortcuts = false }, title = { Text(stringResource(R.string.viewport_shortcuts)) },
+        text = { Text(stringResource(R.string.shortcut_keys), modifier = Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { showShortcuts = false }) { Text(stringResource(R.string.close)) } })
     if (showPivot) PivotDialog(summary, { showPivot = false }, { mode ->
         showPivot = false
         runGL { NativeEngine.nativeSetPivotMode(mode.code) }
@@ -552,8 +556,8 @@ fun EditorScreen(
                         if (addedId != 0) {
                             closeAllSheets()
                             editingModifierId = addedId
-                            toast("Added ${type.label}")
-                        } else toast("Cannot add modifier. Check the selection and locks.")
+                            toast(context.getString(R.string.modifier_added, context.getString(type.titleResource())))
+                        } else toast(context.getString(R.string.modifier_add_error))
                     }) {
                         addedId = NativeEngine.nativeAddModifier(type.code)
                     }
@@ -564,7 +568,7 @@ fun EditorScreen(
                     editingModifierId = nextId
                 },
                 onToggleModifier = { id, enabled ->
-                    editOrReport("Check object lock and active edit") { NativeEngine.nativeToggleModifier(id, enabled) }
+                    editOrReport(context.getString(R.string.modifier_locked)) { NativeEngine.nativeToggleModifier(id, enabled) }
                 }
             )
 
@@ -696,15 +700,15 @@ fun EditorScreen(
                     sceneObjects = summary.objects,
                     activeObjectId = summary.activeObjectId,
                     onUpdate = { iA, iB, fA, fB, fC, bA, bB, bC ->
-                        editOrReport("Check target, circular dependencies and object lock") {
+                        editOrReport(context.getString(R.string.modifier_edit_error)) {
                             NativeEngine.nativeUpdateModifierParams(editingModifier.id, iA, iB, fA, fB, fC, bA, bB, bC)
                         }
                     },
-                    onToggle = { en -> editOrReport("Check object lock and active edit") { NativeEngine.nativeToggleModifier(editingModifier.id, en) } },
-                    onReorder = { delta -> editOrReport("Cannot reorder this modifier") { NativeEngine.nativeReorderModifier(editingModifier.id, delta) } },
+                    onToggle = { en -> editOrReport(context.getString(R.string.modifier_locked)) { NativeEngine.nativeToggleModifier(editingModifier.id, en) } },
+                    onReorder = { delta -> editOrReport(context.getString(R.string.modifier_reorder_error)) { NativeEngine.nativeReorderModifier(editingModifier.id, delta) } },
                     onApply = {
                         val id = editingModifier.id
-                        checked("Modifier applied", "Check locks, disabled steps and Boolean targets") {
+                        checked(context.getString(R.string.modifier_applied), context.getString(R.string.modifier_apply_error)) {
                             NativeEngine.nativeApplyModifier(id)
                         }
                     },
@@ -712,7 +716,7 @@ fun EditorScreen(
                         val id = editingModifier.id
                         var removed = false
                         runGL(onUiDone = {
-                            if (removed) editingModifierId = null else toast("Cannot remove this modifier")
+                            if (removed) editingModifierId = null else toast(context.getString(R.string.modifier_remove_error))
                         }) { removed = NativeEngine.nativeRemoveModifier(id) }
                     },
                     onDismiss = { editingModifierId = null }

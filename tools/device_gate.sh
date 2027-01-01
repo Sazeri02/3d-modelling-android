@@ -14,10 +14,15 @@ save_crash_log() {
     local result=$?
     if (( result != 0 )); then
         adb logcat -b crash -d -t 200 | tee "$out/crash.txt" || true
-        adb logcat -d -t 1200 AndroidRuntime:E ActivityManager:W TestRunner:I '*:S' > "$out/runner.txt" || true
+        adb shell dumpsys meminfo -s > "$out/memory.txt" || true
+        if (( $(adb shell getprop ro.build.version.sdk | tr -d '\r') >= 30 )); then
+            adb shell dumpsys activity exit-info "$pkg" > "$out/exit-info.txt" || true
+        fi
+        adb logcat -d -t 5000 AndroidRuntime:E ActivityManager:I TestRunner:I lmkd:I lowmemorykiller:I '*:S' > "$out/runner.txt" || true
     fi
 }
 trap save_crash_log EXIT
+adb shell cat /proc/meminfo | sed -n '1,4p' > "$out/boot-memory.txt"
 adb install -r "$base/debug/app-debug.apk"
 adb install -r "$base/androidTest/debug/app-debug-androidTest.apk"
 if (( $(adb shell getprop ro.build.version.sdk | tr -d '\r') >= 31 )); then
@@ -40,7 +45,10 @@ for pass in cold reopened; do
         sleep 2
         adb shell uiautomator dump "$xml" | grep -qi "dumped to" || continue
         adb exec-out cat "$xml" > "$out/$pass.xml"
-        if grep -q 'text="Select"' "$out/$pass.xml"; then seen=true; break; fi
+        if grep -q 'text="Select"' "$out/$pass.xml" && grep -Fq "package=\"$pkg\"" "$out/$pass.xml"; then
+            seen=true
+            break
+        fi
     done
     if ! "$seen"; then echo "Editor not ready on $pass launch"; exit 1; fi
     adb shell rm -f "$xml"
