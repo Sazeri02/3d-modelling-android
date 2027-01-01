@@ -43,15 +43,32 @@ static void durableProjects() {
     history.push(s, "Two");
     auto retained = history;
     auto original = io::serializeScene(s);
+    auto originalName = s.name;
     s.name = "Changed while saving";
     history.synchronize(io::serializeScene(s));
     std::vector<uint8_t> retainedBytes;
     REQUIRE(retained.readCurrent(retainedBytes) && retainedBytes == original);
     REQUIRE(!history.matches(original));
     history = retained;
-    s.name = "Untitled Project";
+    s.name = originalName;
     REQUIRE(history.saveToFile("project.tmesh.hist"));
+    // Successful pairing is permanent for this load. Re-serializing after
+    // migration or renaming can produce different bytes on the first undo.
+    REQUIRE(history.matches(io::serializeScene(s)));
+    REQUIRE(io::saveProject(s, "project.tmesh"));
+    History paired;
+    bool rejected = false;
+    REQUIRE(io::loadProject("project.tmesh", restored, &paired, &rejected));
+    REQUIRE(!rejected && paired.canUndo());
+    restored.name = "Renamed";
+    REQUIRE(paired.undo(restored) && restored.objects.size() == 1);
+    REQUIRE(paired.redo(restored) && restored.objects.size() == 2);
+
     s.addPrimitive(PrimitiveType::Cube, "Three");
+    History separate;
+    REQUIRE(separate.loadFromFile("project.tmesh.hist"));
+    REQUIRE(!separate.attachToSnapshot(io::serializeScene(s)));
+    REQUIRE(!separate.undo(s) && s.objects.size() == 3);
     REQUIRE(io::saveProject(s, "project.tmesh"));
     bool discarded = false;
     History loaded;

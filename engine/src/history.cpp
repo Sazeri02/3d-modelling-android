@@ -132,6 +132,14 @@ bool History::matches(const std::vector<uint8_t>& scene) const {
     return readCurrent(bytes) && bytes == scene;
 }
 
+bool History::attachToSnapshot(const std::vector<uint8_t>& snapshot) {
+    if (!matches(snapshot)) return false;
+    // Re-encoding a migrated scene uses the current format. Comparing that
+    // encoding to the legacy cursor on first undo would discard a valid stack.
+    detached_ = false;
+    return true;
+}
+
 void History::synchronize(const std::vector<uint8_t>& scene) {
     if (cursor_ < 0) {
         entries_.push_back({"Opened", {}});

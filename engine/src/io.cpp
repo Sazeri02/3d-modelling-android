@@ -1279,7 +1279,7 @@ bool loadProject(const std::string& path, Scene& outScene, History* history, boo
     if (!deserializeScene(bytes.data(), bytes.size(), outScene)) return false;
     if (history) {
         if (historyDiscarded) *historyDiscarded = false;
-        if (!paired || !restored.matches(bytes)) {
+        if (!paired || !restored.attachToSnapshot(bytes)) {
             restored.clear();
             restored.push(outScene, "Opened");
             if (historyDiscarded) *historyDiscarded = hadHistory;

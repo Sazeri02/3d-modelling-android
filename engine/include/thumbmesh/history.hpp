@@ -39,6 +39,8 @@ public:
     // Embed the undo cursor with exactly the scene that will be published.
     bool readCurrent(std::vector<uint8_t>& scene) const;
     bool matches(const std::vector<uint8_t>& scene) const;
+    // Bind a separately read history to its original on-disk scene.
+    bool attachToSnapshot(const std::vector<uint8_t>& snapshot);
     void synchronize(const std::vector<uint8_t>& scene);
     std::vector<uint8_t> encode() const;
     bool decode(const std::vector<uint8_t>& bytes);

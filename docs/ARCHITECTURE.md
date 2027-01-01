@@ -21,7 +21,7 @@
 
 ## Storage and recovery
 
-A version 3 TMSH container holds the byte length and contents of a scene snapshot, an encoded history and a CRC32 for accidental corruption. Current scene snapshots use version 4. Readers retain legacy snapshot support. Old sidecar history is reused only if it matches the loaded document. The reader validates a candidate before replacing the active scene. Keep the older application and an original backup available during migration.
+A version 3 TMSH container holds the byte length and contents of a scene snapshot, an encoded history and a CRC32 for accidental corruption. Current scene snapshots use version 4. Readers retain legacy snapshot support. The loader compares the sidecar cursor with the original snapshot bytes before attaching history. Comparing again after conversion to version 4 would discard valid undo or redo steps. Standalone history loads still require a matching scene on first use. The reader validates a candidate before replacing the active scene. Keep the older application and an original backup available during migration.
 
 The engine preflights serialized snapshots with its reader. The scene ceiling is 256 MiB and the container ceiling is 290 MiB. History retention is limited to 128 entries and 32 MiB of compressed snapshots and labels. A single oversized state can prevent undo. These are serialization limits. Peak process memory can be substantially higher.
 
