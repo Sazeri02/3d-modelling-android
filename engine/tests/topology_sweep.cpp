@@ -170,16 +170,37 @@ int main() {
         if (i == 1)
             continue;
         auto base = makePrimitive(PrimitiveType(i));
-        Group g;
-        for (unsigned e = 0; e < base.edges().size(); ++e) {
-            auto m = base;
-            auto r = ops::loopCut(m, e, .2f, 1);
-            g.add(m, r.ok, "edge=" + to_string(e));
+        for (int cuts : {1, 3, 8}) {
+            Group g;
+            for (unsigned e = 0; e < base.edges().size(); ++e) {
+                auto m = base;
+                auto edge = base.edges()[e];
+                bool quad = false;
+                for (auto f : edge.faces) quad |= base.faces[f].verts.size() == 4;
+                m.setEdgeSharp(edge.v0,edge.v1,true);
+                m.setEdgeCrease(edge.v0,edge.v1,.625f);
+                auto r = ops::loopCut(m, e, cuts==1 ? .2f : cuts==3 ? .85f : .05f, cuts);
+                if (r.ok != quad) throw runtime_error("Quad strip support changed");
+                if (!quad) {
+                    if (m.vertices.size()!=base.vertices.size() || m.faces.size()!=base.faces.size() ||
+                        m.edgeCrease(edge.v0,edge.v1)!=.625f || !m.isEdgeSharp(edge.v0,edge.v1))
+                        throw runtime_error("Refusal changed geometry or edge tags");
+                    for (size_t f=0; f<m.faces.size(); ++f)
+                        if (m.faces[f].verts != base.faces[f].verts) throw runtime_error("Refusal changed face");
+                } else {
+                    int count = 0;
+                    for (auto [key,weight] : m.edgeCreases) if (weight==.625f) {
+                        ++count;
+                        if (!m.isEdgeSharp(key.a,key.b) || m.findEdgeIndex(key.a,key.b)<0)
+                            throw runtime_error("Missing child edge or tag");
+                    }
+                    if (count!=cuts+1 || m.findEdgeIndex(edge.v0,edge.v1)>=0)
+                        throw runtime_error("Cut left unmatched edge");
+                }
+                g.add(m, r.ok, "edge=" + to_string(e));
+            }
+            g.print(string("loopcut ") + names[i] + " cuts=" + to_string(cuts));
         }
-        g.print(string("loopcut ") + names[i]);
-        constexpr int maxRejected[] = {0,0,40,0,32,0,0,480,32,4,0};
-        if (g.rejected > maxRejected[i])
-            return 1;
     }
     for (int segments : {1, 2, 3, 6}) {
         Group g;

@@ -387,16 +387,22 @@ fun EditorScreen(
         }
     }
 
-    parameterTool?.let { id ->
+    if (parameterTool == "weld") {
+        com.sazeri.thumbmesh.ui.components.WeldDialog(summary, onDismiss = { parameterTool = null }) {
+            parameterTool = null
+            onRefreshSummary()
+            glView?.requestRender()
+        }
+    } else parameterTool?.let { id ->
         var input by remember(id) { mutableStateOf(if (id=="bridge") "1" else "0.001") }
         var side by remember(id) { androidx.compose.runtime.mutableIntStateOf(0) }
         var cap by remember(id) { mutableStateOf(true) }
         val bisect = id.startsWith("bisect")
-        val number = input.modelValue(if (id == "weld") Quantity.Length else Quantity.Scalar) ?: Float.NaN
+        val number = input.modelValue() ?: Float.NaN
         val valid = bisect || (number.isFinite() && number>0 &&
             (id!="bridge" || (number<=8 && number==number.toInt().toFloat())))
         androidx.compose.material3.AlertDialog(onDismissRequest = { parameterTool = null },
-            title = { Text(if (bisect) "Bisect at bounds center" else if (id=="bridge") "Bridge" else "Weld selected vertices") },
+            title = { Text(if (bisect) "Bisect at bounds center" else "Bridge") },
             text = {
                 if (bisect) Column {
                     androidx.compose.material3.TextButton(onClick = { side = (side+1)%3 }) {
@@ -406,14 +412,13 @@ fun EditorScreen(
                         Text(if (cap) "Cap enabled" else "Cap disabled")
                     }
                 } else androidx.compose.material3.OutlinedTextField(value = input, onValueChange = { input=it },
-                    singleLine = true, isError = !valid, label = { Text(if (id=="bridge") "Segments (1–8)" else "Distance (m)") })
+                    singleLine = true, isError = !valid, label = { Text("Segments (1–8)") })
             },
             confirmButton = { androidx.compose.material3.TextButton(enabled=valid, onClick = {
                 parameterTool=null
                 checked("Edit applied", "Check selection and parameters") {
                     when (id) {
                         "bridge" -> NativeEngine.nativeBridgeEdges(number.toInt())
-                        "weld" -> NativeEngine.nativeMergeVertices(number)
                         else -> NativeEngine.nativeBisect("xyz".indexOf(id.last()), side==1, side==2, cap && side!=0)
                     }
                 }

@@ -19,6 +19,7 @@ add_library(thumbmesh_engine STATIC
     src/surface.cpp
     src/primitives.cpp
     src/ops.cpp
+    src/weld.cpp
     src/modifiers.cpp
     src/scene.cpp
     src/history.cpp

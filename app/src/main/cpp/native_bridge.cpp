@@ -1161,6 +1161,94 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeFlattenSelection(JNIEnv*, jobj
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
+// A preview authorizes only its exact input. Selection changes do not bump the
+// document revision, so retain a bit per vertex until the next preview.
+struct WeldInput {
+    jint id;
+    jlong revision;
+    bool all;
+    float distance;
+    uint64_t geometry, topology;
+    Mat4 world;
+    std::vector<bool> selection;
+    bool matches(const WeldInput& b) const {
+        return id == b.id && revision == b.revision && all == b.all && distance == b.distance &&
+               geometry == b.geometry && topology == b.topology && world.m == b.world.m &&
+               selection == b.selection;
+    }
+};
+
+static std::array<jint,13> runWeld(jint id, jlong revision, bool all, float distance, jint ticket) {
+    static std::mutex serial;
+    static WeldInput preview{};
+    static jint nextTicket = 0, validTicket = 0;
+    std::lock_guard<std::mutex> single(serial);
+    if (!std::isfinite(distance) || distance <= 0) return {-1};
+    auto current = [&]() -> SceneObject* {
+        auto* obj = g_scene.activeObject();
+        if (!obj || obj->locked || g_scene.session.active || obj->id != uint32_t(id) ||
+            g_revision != uint64_t(revision) || (!all && g_scene.selectMode != SelectMode::Vertex))
+            return nullptr;
+        return obj;
+    };
+    auto state = [&](const SceneObject& obj) {
+        const auto& m = obj.baseMesh;
+        WeldInput result{id,revision,all,distance,m.geometryVersion(),m.topologyVersion(),g_scene.worldMatrix(obj.id),{}};
+        result.selection.reserve(m.vertices.size());
+        for (const auto& v : m.vertices) result.selection.push_back(v.selected);
+        return result;
+    };
+    Mesh candidate;
+    WeldInput initial;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto* obj = current();
+        if (!obj) return {-1};
+        initial = state(*obj);
+        if (ticket && (ticket != validTicket || !initial.matches(preview))) return {-1};
+        validTicket = 0;
+        if (!all && obj->baseMesh.selectedVertexCount() < 2) return {-2};
+        candidate = obj->baseMesh;
+    }
+    ops::WeldReport report;
+    const auto result = ops::weldByDistance(candidate, distance, all, initial.world, report);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    auto* obj = current();
+    if (!obj || !initial.matches(state(*obj))) return {-1};
+    std::array<jint,13> fields{0, jint(report.merged), jint(report.lostFaces), jint(report.lostCorners),
+                               jint(report.lostSharp), jint(report.lostCreases), jint(report.lostVertices)};
+    for (size_t i=0; i<report.examples.size(); ++i) {
+        fields[7+2*i] = jint(report.examples[i].first + 1);
+        fields[8+2*i] = jint(report.examples[i].second + 1);
+    }
+    if (!result.ok) {
+        fields[0] = report.lostFaces ? -4 : report.merged ? -5 : -3;
+    } else if (ticket) {
+        obj->baseMesh = std::move(candidate);
+        g_scene.markObjectAndDependentsDirty(obj->id);
+        checkpoint("Weld");
+    } else {
+        preview = std::move(initial);
+        nextTicket = nextTicket == INT32_MAX ? 1 : nextTicket+1;
+        fields[0] = validTicket = nextTicket;
+    }
+    return fields;
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeWeld(JNIEnv* env, jobject, jint id, jlong revision,
+                                                      jboolean all, jfloat distance, jint ticket) {
+    std::array<jint,13> fields;
+    try {
+        fields = runWeld(id, revision, all, distance, ticket);
+    } catch (const std::bad_alloc&) {
+        fields = {-5};
+    }
+    jintArray out = env->NewIntArray(fields.size());
+    if (out) env->SetIntArrayRegion(out, 0, fields.size(), fields.data());
+    return out;
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeMergeVertices(JNIEnv*, jobject, jfloat weldDist) {
     std::lock_guard<std::mutex> lk(g_mutex);
@@ -1168,15 +1256,9 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeMergeVertices(JNIEnv*, jobject
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     if (g_scene.selectMode!=SelectMode::Vertex || o->baseMesh.selectedVertexCount()<2) return JNI_FALSE;
-    Mesh work = o->baseMesh;
-    Mat4 w = g_scene.worldMatrix(o->id), inv = w.inverse();
-    for (auto& v : work.vertices) v.pos = w.transformPoint(v.pos);
-    auto r = ops::mergeSelectedVertices(work, weldDist);
-    if (r.ok) {
-        for (auto& v : work.vertices) v.pos = inv.transformPoint(v.pos);
-        work.recomputeNormals();
-        o->baseMesh = std::move(work);
-    }
+    ops::WeldReport report;
+    auto r = weldDist < 0 ? ops::mergeSelectedVertices(o->baseMesh, weldDist)
+                          : ops::weldByDistance(o->baseMesh, weldDist, false, g_scene.worldMatrix(o->id), report);
     if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Merge Vertices"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }

@@ -178,4 +178,16 @@
     <string name="surface_no_fixes">No automatic fixes available. Check the surface for remaining issues.</string>
     <string name="surface_repaired">Mesh updated. Check the surface again.</string>
     <string name="normals_updated">Normals recalculated. Check the surface again.</string>
+    <string name="weld">Weld</string>
+    <string name="weld_selected">Selected vertices</string>
+    <string name="weld_all">All vertices of the active mesh</string>
+    <string name="weld_distance">World distance (m, cm, mm)</string>
+    <string name="weld_preview">Preview</string>
+    <string name="weld_changed">Check the active mesh, lock and vertex mode. Preview again.</string>
+    <string name="weld_selection">Select at least two vertices in vertex mode.</string>
+    <string name="weld_none">No weld possible at this distance.</string>
+    <string name="weld_empty">Cannot apply. This would remove every face.</string>
+    <string name="weld_limit">Unable to calculate this weld. Check the distance and model size.</string>
+    <string name="weld_pairs">Pairs to merge · %1$d\nExamples (source → target) · %2$s</string>
+    <string name="weld_loss">Base mesh reductions\n%1$d vertices, %2$d faces, %3$d corners\n%4$d sharp marks, %5$d creases</string>
 </resources>

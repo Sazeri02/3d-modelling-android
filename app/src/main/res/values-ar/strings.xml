@@ -178,4 +178,16 @@
     <string name="surface_no_fixes">لا توجد إصلاحات تلقائية. افحص السطح بحثًا عن مشاكل متبقية.</string>
     <string name="surface_repaired">تم تحديث الشبكة. افحص السطح مجددًا.</string>
     <string name="normals_updated">أعيد حساب اتجاهات الأوجه. افحص السطح مجددًا.</string>
+    <string name="weld">لحام الرؤوس</string>
+    <string name="weld_selected">الرؤوس المحددة</string>
+    <string name="weld_all">كل رؤوس الشبكة النشطة</string>
+    <string name="weld_distance">المسافة العالمية (م، سم، مم)</string>
+    <string name="weld_preview">معاينة</string>
+    <string name="weld_changed">تحقق من الشبكة النشطة والقفل ووضع الرؤوس ثم أعد المعاينة.</string>
+    <string name="weld_selection">حدد رأسين على الأقل في وضع الرؤوس.</string>
+    <string name="weld_none">يتعذر اللحام بهذه المسافة.</string>
+    <string name="weld_empty">يتعذر التطبيق. سيؤدي ذلك إلى إزالة جميع الأوجه.</string>
+    <string name="weld_limit">تعذر حساب اللحام. تحقق من المسافة وحجم النموذج.</string>
+    <string name="weld_pairs">أزواج الدمج · %1$d\nأمثلة (المصدر إلى الهدف) · %2$s</string>
+    <string name="weld_loss">العناصر التي ستُحذف من الشبكة الأساسية\nالرؤوس %1$d، الأوجه %2$d، الزوايا %3$d\nعلامات الحدة %4$d، الثنيات %5$d</string>
 </resources>

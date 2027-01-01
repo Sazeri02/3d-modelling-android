@@ -107,6 +107,8 @@ object NativeEngine {
     external fun nativeBisect(axis: Int, clearInner: Boolean, clearOuter: Boolean, fillCap: Boolean): Boolean
     external fun nativeSmoothSelection(iterations: Int = 3, lambda: Float = 0.45f): Boolean
     external fun nativeFlattenSelection(axis: Int = 0): Boolean
+    // Zero requests a preview. A positive ticket applies that preview once.
+    external fun nativeWeld(id: Int, revision: Long, all: Boolean, distance: Float, ticket: Int): IntArray
     external fun nativeMergeVertices(weldDist: Float = -1f): Boolean
     external fun nativeSymmetrize(axis: Int = 0): Boolean
     external fun nativeDeleteSelection(): Boolean

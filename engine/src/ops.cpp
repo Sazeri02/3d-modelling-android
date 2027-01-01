@@ -2197,119 +2197,34 @@ OpResult flattenSelection(Mesh& mesh, SelectMode mode, AxisLock axis) {
     return {true, static_cast<uint32_t>(verts.size()), "Flattened selection"};
 }
 
-OpResult weldAllByDistance(Mesh& mesh, float weldDistance) {
-    if (mesh.vertices.size() < 2) return {false, 0, "Not enough vertices"};
-    float dist = std::max(weldDistance, 1e-6f);
-    float invCell = 1.0f / dist;
-    float distSq = dist * dist;
-
-    struct CellKey {
-        int64_t x, y, z;
-        bool operator==(const CellKey& o) const { return x == o.x && y == o.y && z == o.z; }
-    };
-    struct CellHash {
-        size_t operator()(const CellKey& k) const {
-            return (static_cast<size_t>(k.x) * 73856093u) ^
-                   (static_cast<size_t>(k.y) * 19349663u) ^
-                   (static_cast<size_t>(k.z) * 83492791u);
-        }
-    };
-
-    std::unordered_map<CellKey, std::vector<uint32_t>, CellHash> grid;
-    grid.reserve(mesh.vertices.size());
-    std::vector<uint32_t> remap(mesh.vertices.size());
-    uint32_t merged = 0;
-
-    for (uint32_t i = 0; i < static_cast<uint32_t>(mesh.vertices.size()); ++i) {
-        const Vec3& p = mesh.vertices[i].pos;
-        int64_t cx = static_cast<int64_t>(std::floor(p.x * invCell));
-        int64_t cy = static_cast<int64_t>(std::floor(p.y * invCell));
-        int64_t cz = static_cast<int64_t>(std::floor(p.z * invCell));
-
-        uint32_t found = i;
-        for (int64_t dx = -1; dx <= 1 && found == i; ++dx) {
-            for (int64_t dy = -1; dy <= 1 && found == i; ++dy) {
-                for (int64_t dz = -1; dz <= 1 && found == i; ++dz) {
-                    auto it = grid.find({cx + dx, cy + dy, cz + dz});
-                    if (it == grid.end()) continue;
-                    for (uint32_t cand : it->second) {
-                        if ((mesh.vertices[cand].pos - p).lengthSq() <= distSq) {
-                            found = cand;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        remap[i] = found;
-        if (found == i) {
-            grid[{cx, cy, cz}].push_back(i);
-        } else {
-            ++merged;
-        }
-    }
-
-    if (merged == 0) return {false, 0, "No vertices within weld distance"};
-
-    for (auto& f : mesh.faces) {
-        for (uint32_t& vi : f.verts) vi = remap[vi];
-    }
-    mesh.compact();
-    return {true, merged, "Welded vertices"};
-}
-
 OpResult mergeSelectedVertices(Mesh& original, float weldDistance) {
-    Mesh mesh = original;
+    if (!std::isfinite(weldDistance)) return {false, 0, "Invalid distance"};
+    if (weldDistance >= 0) {
+        WeldReport report;
+        return weldByDistance(original, weldDistance, false, Mat4::identity(), report);
+    }
     std::vector<uint32_t> sel;
-    for (uint32_t i = 0; i < static_cast<uint32_t>(mesh.vertices.size()); ++i) {
-        if (mesh.vertices[i].selected) sel.push_back(i);
+    Vec3 center{};
+    Vec2 uvCenter{};
+    for (uint32_t i = 0; i < original.vertices.size(); ++i) {
+        const auto& vertex = original.vertices[i];
+        if (!vertex.selected) continue;
+        sel.push_back(i);
+        center += vertex.pos;
+        uvCenter += vertex.uv;
     }
     if (sel.size() < 2) return {false, 0, "Select 2+ vertices to merge"};
-
-    std::unordered_map<uint32_t, uint32_t> remap;
-    uint32_t mergedCount = 0;
-
-    if (weldDistance < 0.0f) {
-        Vec3 center{};
-        Vec2 uvCenter{};
-        for (uint32_t vi : sel) {
-            center += mesh.vertices[vi].pos;
-            uvCenter += mesh.vertices[vi].uv;
-        }
-        float inv = 1.0f / static_cast<float>(sel.size());
-        uint32_t target = sel[0];
-        mesh.vertices[target].pos = center * inv;
-        mesh.vertices[target].uv = uvCenter * inv;
-        for (size_t i = 1; i < sel.size(); ++i) {
-            remap[sel[i]] = target;
-            ++mergedCount;
-        }
-    } else {
-        float distSq = weldDistance * weldDistance;
-        for (size_t i = 0; i < sel.size(); ++i) {
-            if (remap.count(sel[i])) continue;
-            for (size_t j = i + 1; j < sel.size(); ++j) {
-                if (remap.count(sel[j])) continue;
-                if ((mesh.vertices[sel[i]].pos - mesh.vertices[sel[j]].pos).lengthSq() <= distSq) {
-                    remap[sel[j]] = sel[i];
-                    ++mergedCount;
-                }
-            }
-        }
-    }
-
-    if (mergedCount == 0) return {false, 0, "No vertices within weld distance"};
-
+    Mesh mesh = original;
+    float inv = 1.0f / static_cast<float>(sel.size());
+    mesh.vertices[sel[0]].pos = center * inv;
+    mesh.vertices[sel[0]].uv = uvCenter * inv;
     for (auto& f : mesh.faces) {
-        for (uint32_t& vi : f.verts) {
-            if (auto it = remap.find(vi); it != remap.end()) vi = it->second;
-        }
+        for (auto& vi : f.verts) if (mesh.vertices[vi].selected) vi = sel[0];
     }
-
     mesh.compact();
     if (mesh.faces.empty()) return {false, 0, "Merge would remove the whole mesh"};
     original = std::move(mesh);
-    return {true, mergedCount, "Merged vertices"};
+    return {true, static_cast<uint32_t>(sel.size() - 1), "Merged vertices"};
 }
 
 OpResult symmetrizeMesh(Mesh& mesh, int axis, bool positiveToNegative, float mergeThreshold) {

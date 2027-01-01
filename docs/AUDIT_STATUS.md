@@ -4,8 +4,8 @@ The audit baseline is [9bd2027](https://github.com/Sazeri02/3d-modelling-android
 
 | Result | All findings | Original P0 | Meaning |
 | --- | ---: | ---: | --- |
-| Verified | 78 | 11 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
-| Guarded | 9 | 1 | An unsupported action is refused, or the product explicitly limits what it claims. |
+| Verified | 80 | 12 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
+| Guarded | 7 | 0 | An unsupported action is refused, or the product explicitly limits what it claims. |
 | Partial | 4 | 0 | Changes reduce the problem. Additional implementation, specific device coverage or operational sign-off remains. |
 
 This is an engineering assessment. Production approval still depends on the [release checklist](RELEASE.md). A successful fixture does not establish correctness for all models. In particular, the editor makes no guarantee of printable solids or universal asset interchange.
@@ -15,7 +15,7 @@ This is an engineering assessment. Production approval still depends on the [rel
 * [Document and hierarchy regressions](../engine/tests/document_regressions.cpp), [topology sweep](../engine/tests/topology_sweep.cpp), [surface inspection](../engine/tests/surface_regressions.cpp), [selection and performance](../engine/tests/picking_regressions.cpp) and [interchange fixtures](../engine/tests/exchange_regressions.cpp) run through CTest alongside the original engine suite.
 * [JVM interaction tests](../app/src/test/java/com/sazeri/thumbmesh/InteractionRegressionTest.kt), [Android document tests](../app/src/androidTest/java/com/sazeri/thumbmesh/DocumentTest.kt) and [EGL and JNI tests](../app/src/androidTest/java/com/sazeri/thumbmesh/GraphicsTest.kt) exercise the application boundary.
 * [CI](../.github/workflows/quality.yml) runs the [host](../tools/host_gate.sh), [Android](../tools/android_gate.sh), [device](../tools/device_gate.sh) and [16 KB loader](../tools/check_loader.sh) gates. See the [README](../README.md) for commands. The original audit's host JNI, Blender, GL readback, Trimesh and timing probes are supplemental observations from the follow-up run.
-* Across the counted topology groups there were 25,543 attempts, 662 deliberate refusals and zero flagged accepted outputs. The sweep checks directed incidence, vertex links, triangle degeneracy and known volumes where supplied. It does not detect all intersections.
+* Across the counted topology groups there were 29,931 attempts, 1,838 deliberate refusals and zero flagged accepted outputs. The sweep checks directed incidence, vertex links, triangle degeneracy and known volumes where supplied. It does not detect all intersections.
 
 ## Project integrity
 
@@ -37,7 +37,7 @@ This is an engineering assessment. Production approval still depends on the [rel
 | ID | Priority | Original finding | Result | Change, evidence and limits |
 | --- | --- | --- | --- | --- |
 | G01 | P0 | Booleans can return the right volume with open topology | Verified | Manifold Boolean backend. All 2,184 grid cases passed topology and analytic volume. Trimesh independently confirmed closed winding on the three half-overlap STL outputs. |
-| G02 | P0 | Loop Cut opens closed models where the quad strip ends | Guarded | A cut propagates through the strip and preserves matching boundary subdivisions. Of 2,194 attempted cuts, 1,606 succeeded and 588 unsupported cuts were refused. No accepted mesh failed the sweep. |
+| G02 | P0 | Loop Cut opens closed models where the quad strip ends | Verified | At one, three and eight cuts, all 1,606 seeds with a neighboring quad passed per setting. All 48 cylinder seeds now work. The other 588 edges per setting had no adjacent quad. Refusals preserved the original loops and seed tags. Tests check closure, directed triangle incidence and child creases. |
 | G03 | P0 | The green solid indicator can certify invalid solids | Verified | Separate topology and on-demand surface checks replace solid certification. The inspector reports intersecting or touching face pairs, inconsistent edges, split fans and wrong shell winding, and withholds estimated volume until the checks pass. The 415 surface cases include overlaps, valid and reversed cavities, invalid edits and work limits. Only the active evaluated object is tested. |
 | G04 | P1 | Region extrusion produces collapsed walls on opposing selections | Guarded | Region extrusion refuses opposing selections that collapse walls. Nineteen of 63 region masks are declined. The two other modes completed all 63 masks each. |
 | G05 | P1 | Inset can invert the inner face and overlap its border | Verified | Inset limits preserve area and orientation on the audited square and 10×1 rectangle. Both inset modes passed all 63 cube masks. |
@@ -52,7 +52,7 @@ This is an engineering assessment. Production approval still depends on the [rel
 | G14 | P1 | Bridge can reverse the sides of a closed connector | Verified | Bridge orients both ends. All 36 combinations of axes, direction, segment count and selection insertion order passed. |
 | G15 | P1 | The default Mirror can erase everything on the negative side | Verified | Mirror preserves a part entirely on either side. Copies at offsets +1 and −1 both produced twelve faces and volume two in the repair probe. |
 | G16 | P1 | A 0.40 m extrusion has no stable physical length | Verified | Extrusion runs in physical space. At scales 0.01, 0.1 and 2 the measured STL spans were 410, 500 and 2,400 mm. Each added exactly 400 mm. |
-| G17 | P1 | Weld silently expands its scope and can remove the entire part | Guarded | Interactive weld requires selected vertices and refuses an empty result. The 10 mm part survived a 20 mm weld attempt. Import welding is a separate operation. |
+| G17 | P1 | Weld silently expands its scope and can remove the entire part | Verified | Selected and All use one world-space grid. Preview shows sample pairs and vertex, face, corner and edge tag reductions. Empty results are refused. Tests cover 400 reference comparisons, UV seams, 10 mm parts, stale previews, reload, Undo and Redo. Review the preview because an entire disconnected part can still collapse. |
 
 ## Scene graph and transforms
 

@@ -166,6 +166,56 @@ class DocumentTest {
         assertTrue(result.diagnostics.watertight)
     }
 
+    @Test fun weldRequiresCurrentPreviewAndExplicitScope() {
+        val file = requireNotNull(repo.createProject("Weld", 0))
+        val small = N.getSummary().activeObjectId
+        assertTrue(N.nativeSetObjectTransform(small, 2f, 0f, 0f, 0f, 0f, 0f, .01f, .01f, .01f))
+        N.nativeSetSelectMode(SelectMode.Vertex.code)
+        N.nativeClearSelection()
+        fun weld(all: Boolean, ticket: Int = 0, distance: Float = .02f): IntArray {
+            val scene = N.getSummary()
+            return N.nativeWeld(scene.activeObjectId, scene.revision, all, distance, ticket)
+        }
+        val start = N.nativeDocumentRevision()
+        assertEquals(-2, weld(false)[0])
+        val blocked = weld(true)
+        assertEquals(-4, blocked[0])
+        assertEquals(6, blocked[2])
+        assertEquals(8, N.getSummary().totalVertices)
+        assertEquals(start, N.nativeDocumentRevision())
+        val other = N.nativeAddPrimitive(0)
+        assertTrue(N.nativeSetObjectTransform(other, 0f, 0f, 0f, 0f, 0f, 0f, 1f, 1f, 1f))
+        assertTrue(N.nativeMergeObjects(other, small))
+        N.nativeSetSelectMode(SelectMode.Vertex.code)
+        N.nativeSelectAll()
+        val before = N.nativeDocumentRevision()
+        assertEquals(16, N.getSummary().totalVertices)
+        val selected = weld(false)
+        assertTrue(selected[0] > 0)
+        N.nativeClearSelection()
+        assertEquals(-1, weld(false, selected[0])[0])
+        assertEquals(-3, weld(true, distance = .0001f)[0])
+        val preview = weld(true)
+        assertTrue(preview[0] > 0)
+        assertEquals(listOf(7, 6, 24), preview.slice(1..3))
+        assertEquals(8, preview[6])
+        assertTrue(preview[7] > preview[8] && preview[8] > 0)
+        assertEquals(-1, weld(true, preview[0], .03f)[0])
+        assertEquals(before, N.nativeDocumentRevision())
+        assertEquals(16, N.getSummary().totalVertices)
+        val apply = weld(true, preview[0])
+        assertEquals(0, apply[0])
+        assertEquals(preview.drop(1), apply.drop(1))
+        assertEquals(8, N.getSummary().totalVertices)
+        assertEquals(-1, weld(true, preview[0])[0])
+        assertTrue(repo.saveCurrent(file))
+        assertTrue(repo.loadProject(file))
+        assertTrue(N.nativeUndo())
+        assertEquals(16, N.getSummary().totalVertices)
+        assertTrue(N.nativeRedo())
+        assertEquals(8, N.getSummary().totalVertices)
+    }
+
     @Test fun surfaceCheckUsesEvaluatedObjectAndRefusesStaleRequests() {
         val file = requireNotNull(repo.createProject("Check", 0))
         fun report(s: SceneSummary = N.getSummary()) =

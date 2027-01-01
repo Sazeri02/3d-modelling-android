@@ -313,7 +313,71 @@ static void sharedSceneBudget() {
     std::cout << "Scene budget, hidden geometry, cold load and recovery passed\n";
 }
 
+static void weldScopes() {
+    const auto identity = Mat4::identity();
+    ops::WeldReport report;
+    Mesh small = makeCube(.010f);
+    for (auto& v : small.vertices) v.selected = false;
+    REQUIRE(!ops::weldByDistance(small,.02f,false,identity,report).ok);
+    small.vertices[0].selected = true;
+    REQUIRE(!ops::weldByDistance(small,.02f,false,identity,report).ok);
+    REQUIRE(!ops::weldByDistance(small,.02f,true,identity,report).ok);
+    REQUIRE(report.lostFaces==6 && report.lostCorners==24 && report.lostVertices==8);
+    REQUIRE(small.vertices.size()==8 && small.faces.size()==6 && small.diagnose().watertight);
+    for (float bad : {0.f, -1.f, NAN, INFINITY, 1e-38f})
+        REQUIRE(!ops::weldByDistance(small,bad,true,identity,report).ok);
+    // Identical geometry with a UV seam and conflicting edge tags.
+    Mesh split;
+    split.addVertex({0,0,0},true,{0,0});
+    split.addVertex({1,0,0},false,{1,0});
+    split.addVertex({1,1,0},false,{1,1});
+    split.addVertex({.0006f,0,0},true,{.3f,.3f});
+    split.addVertex({1,1,0},false,{.7f,.7f});
+    split.addVertex({0,1,0},false,{0,1});
+    split.addFace({0,1,2});
+    split.addFace({3,4,5});
+    split.setEdgeSharp(3,5,true);
+    split.setEdgeCrease(3,4,.75f);
+    split.setEdgeCrease(0,2,.25f);
+    auto selected = split;
+    REQUIRE(!ops::weldByDistance(selected,.001f,false,Mat4::scale({2,1,1}),report).ok);
+    REQUIRE(ops::weldByDistance(selected,.001f,false,Mat4::translate({1e8f,0,0}),report).ok);
+    REQUIRE(report.merged==1 && report.lostVertices==1 && selected.vertices.size()==5);
+    REQUIRE(selected.vertices[1].pos.x==1);
+    REQUIRE(ops::weldByDistance(split,.001f,true,identity,report).ok);
+    REQUIRE(report.merged==2 && report.examples.size()==2 && report.lostCorners==0);
+    REQUIRE(report.lostCreases==1 && !report.lostSharp && split.isEdgeSharp(0,3));
+    REQUIRE(split.edgeCrease(0,2)==.75f && split.faces[1].corners.at(0).uv.x==.3f);
+    REQUIRE(split.faces[1].corners.at(1).uv.x==.7f && split.vertices[0].uv.x==0);
+    // Compare grid survivors against a separate quadratic reference across
+    // negative coordinates, threshold ties, chains and mixed scopes.
+    uint32_t seed = 11;
+    auto random = [&]() { seed = 1664525u*seed + 1013904223u; return seed>>16; };
+    for(int trial=0;trial<400;++trial) {
+        auto m = makeCube();
+        for(auto& v : m.vertices) v.selected = false;
+        bool all = trial%2;
+        auto radius = (trial%8+1)*.015625f;
+        std::vector<uint32_t> survivors;
+        uint32_t merged = 0;
+        for (int i=0;i<96;++i) {
+            Vec3 p{(int(random()%65)-32)*.015625f,(int(random()%13)-6)*.015625f,0};
+            auto k = m.addVertex(p,(random()%3)!=0);
+            m.addFace({0,1,k});
+            if (!all && !m.vertices[k].selected) continue;
+            bool merge = false;
+            for(auto j : survivors) if((m.vertices[j].pos-p).lengthSq()<=radius*radius) { merge=true; break; }
+            if(merge) ++merged;
+            else survivors.push_back(k);
+        }
+        auto result = ops::weldByDistance(m,radius,all,identity,report);
+        REQUIRE(result.ok==(merged!=0) && merged==report.merged && m.vertices.size()==104-merged);
+    }
+    std::cout<<"Weld scopes, empty result, world distance, UV seams, tags and 400 reference comparisons passed\n";
+}
+
 int main() {
+    weldScopes();
     sharedSceneBudget();
     extrusionPreviews();
     durableProjects();

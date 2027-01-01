@@ -112,7 +112,7 @@ fun MeshToolsSheet(
                         "Smooth" to "smooth",
                         "Flatten" to "flatten",
                         "Merge Center" to "merge",
-                        "Weld…" to "weld",
+                        androidx.compose.ui.res.stringResource(com.sazeri.thumbmesh.R.string.weld) to "weld",
                         "Symmetrize X" to "symmetrize_x"
                     ),
                     StudioColors.AccentGreen,
