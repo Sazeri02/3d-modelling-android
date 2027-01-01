@@ -868,25 +868,16 @@ OpResult bevelEdges(Mesh& original, float width, int segments, float profile) {
                 uint32_t midFace = fan[(b + 2) % 3].faceIdx;
                 cornerReplace[{midFace, v}] = revChain;
             } else {
-                // Valence >= 4: insert qFirst before v on fan[(b+2)%m], insert qLast after v on fan[(b+m-1)%m],
-                // and cap the wedge (v, qLast, ...chain..., qFirst) — wait check winding!
-                // fan[(b+2)%m] has prevVert == fan[(b+1)%m].nextVert (which holds qFirst!).
-                // Its old path was (prevVert -> v -> nextVert); inserting qFirst makes it (prevVert -> qFirst -> v -> nextVert)!
-                uint32_t fAfter = fan[(b + 2) % m].faceIdx;
-                uint32_t fBefore = fan[(b + m - 1) % m].faceIdx;
-                uint32_t qFirst = revChain.front();
-                uint32_t qLast = revChain.back();
-                cornerReplace[{fAfter, v}] = {qFirst, v};
-                cornerReplace[{fBefore, v}] = {v, qLast};
-                // Wedge cap shares:
-                // - with fAfter: (v -> qFirst), opposite of fAfter's (qFirst -> v)!
-                // - with bevel strip: revChain (qFirst -> ... -> qLast), opposite of strip's (qLast -> ... -> qFirst)!
-                // - with fBefore: (qLast -> v), opposite of fBefore's (v -> qLast)!
-                std::vector<uint32_t> cap;
-                cap.reserve(revChain.size() + 1);
-                cap.push_back(v);
-                for (uint32_t cv : revChain) cap.push_back(cv);
-                cornerCaps.push_back({std::move(cap), mat, smooth});
+                // Continue the opposite spokes into the profile itself. Leaving
+                // the old vertex beside a midpoint can fold the cap back through
+                // the strip on a curved surface, even when its area is nonzero.
+                auto mid = revChain.begin() + revChain.size()/2;
+                for (size_t offset = 2; offset < m; ++offset) {
+                    uint32_t fi = fan[(b+offset)%m].faceIdx;
+                    auto first = offset == 2 ? revChain.begin() : mid;
+                    auto last = offset == m-1 ? revChain.end() : mid+1;
+                    cornerReplace[{fi, v}].assign(first,last);
+                }
             }
             continue;
         }

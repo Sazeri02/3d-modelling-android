@@ -1,5 +1,6 @@
 #include <stdexcept>
 #include "thumbmesh/io.hpp"
+#include "thumbmesh/surface.hpp"
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -103,6 +104,25 @@ struct Group {
     }
 };
 
+static void testBevelEndpoints() {
+    // The torus strip used to fold back into a neighboring face at its
+    // endpoint. Polygon incidence and triangle areas both looked valid.
+    for (auto [shape,seed] : {pair{PrimitiveType::Torus,7u}, pair{PrimitiveType::Torus,9u},
+                              pair{PrimitiveType::Sphere,43u}, pair{PrimitiveType::IcoSphere,0u},
+                              pair{PrimitiveType::Capsule,0u}}) {
+        const auto base = makePrimitive(shape);
+        auto e = base.edges().at(seed);
+        for (int segments=1; segments<=6; ++segments) {
+            auto m=base;
+            m.setEdgeSelected(e.v0,e.v1,true);
+            if (!ops::bevelEdges(m,.025f,segments,.5f).ok ||
+                inspectSurface(m).status != SurfaceStatus::Clear)
+                throw runtime_error("Invalid bevel endpoint on "+to_string(seed));
+        }
+    }
+    cout << "30 curved bevels passed independent surface checks" << endl;
+}
+
 static void testSmallBevels() {
     for (float width : {0.0001f, 0.0003f, 0.001f}) {
         for (int kind : {0, 1, 2}) {
@@ -140,6 +160,7 @@ static void testSmallBevels() {
 
 int main() {
     testSmallBevels();
+    testBevelEndpoints();
     cout << unitbuf;
     for (int i = 0; i <= 10; ++i) {
         auto m = makePrimitive(PrimitiveType(i));
@@ -235,8 +256,7 @@ int main() {
             auto r = ops::bevelVertices(m, .025f);
             bv.add(m, r.ok, "v=" + to_string(j));
         }
-        constexpr int maxRejected[] = {0,0,1,0,0,29,0,24,1,0,0};
-        if (be.rejected > maxRejected[i] || bv.rejected) return 1;
+        if (be.rejected || bv.rejected) return 1;
         be.print(string("edge bevel ") + names[i]);
         bv.print(string("vertex bevel ") + names[i]);
     }

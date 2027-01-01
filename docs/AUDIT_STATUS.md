@@ -4,8 +4,8 @@ The audit baseline is [9bd2027](https://github.com/Sazeri02/3d-modelling-android
 
 | Result | All findings | Original P0 | Meaning |
 | --- | ---: | ---: | --- |
-| Verified | 81 | 12 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
-| Guarded | 6 | 0 | An unsupported action is refused, or the product explicitly limits what it claims. |
+| Verified | 82 | 12 | The audited example passed a regression, an independent probe or a direct verification of the requested change. |
+| Guarded | 5 | 0 | An unsupported action is refused, or the product explicitly limits what it claims. |
 | Partial | 4 | 0 | Changes reduce the problem. Additional implementation, specific device coverage or operational sign-off remains. |
 
 This is an engineering assessment. Production approval still depends on the [release checklist](RELEASE.md). A successful fixture does not establish correctness for all models. In particular, the editor makes no guarantee of printable solids or universal asset interchange.
@@ -15,7 +15,7 @@ This is an engineering assessment. Production approval still depends on the [rel
 * [Document and hierarchy regressions](../engine/tests/document_regressions.cpp), [topology sweep](../engine/tests/topology_sweep.cpp), [surface inspection](../engine/tests/surface_regressions.cpp), [selection and performance](../engine/tests/picking_regressions.cpp) and [interchange fixtures](../engine/tests/exchange_regressions.cpp) run through CTest alongside the original engine suite.
 * [JVM interaction tests](../app/src/test/java/com/sazeri/thumbmesh/InteractionRegressionTest.kt), [Android document tests](../app/src/androidTest/java/com/sazeri/thumbmesh/DocumentTest.kt) and [EGL and JNI tests](../app/src/androidTest/java/com/sazeri/thumbmesh/GraphicsTest.kt) exercise the application boundary.
 * [CI](../.github/workflows/quality.yml) runs the [host](../tools/host_gate.sh), [Android](../tools/android_gate.sh), [device](../tools/device_gate.sh) and [16 KB loader](../tools/check_loader.sh) gates. See the [README](../README.md) for commands. The original audit's host JNI, Blender, GL readback, Trimesh and timing probes are supplemental observations from the follow-up run.
-* Across the counted topology groups there were 29,931 attempts, 1,835 deliberate refusals and zero flagged accepted outputs. The sweep checks directed incidence, vertex links, triangle degeneracy and known volumes where supplied. It does not detect all intersections.
+* Across the counted topology groups there were 29,931 attempts, 1,780 deliberate refusals and zero flagged accepted outputs. The sweep checks directed incidence, vertex links, triangle degeneracy and known volumes where supplied. It does not detect all intersections.
 
 ## Project integrity
 
@@ -47,7 +47,7 @@ This is an engineering assessment. Production approval still depends on the [rel
 | G09 | P1 | Vertex extrusion leaves a loose point with no actual connecting edge | Guarded | Refuse isolated vertex extrusion and direct the user to edges or faces. The cube remains at eight vertices. Standalone wire-edge modeling is unsupported. |
 | G10 | P1 | Topology edits leave sharpness and crease data on nonexistent edges | Verified | Remap and prune edge attributes with topology changes. Stored and actual crease, sharp and selected edge counts matched in the four audited edits. Separation carries boundary attributes. |
 | G11 | P1 | A small concave polygon can triangulate outside its outline | Verified | Scale-aware triangulation. The U outline retained an area ratio of 1 within 0.000001 at scales 1, 0.001 and 0.0001. |
-| G12 | P1 | Some curved-surface bevels produce near-zero-area triangles | Guarded | Reject a bevel before publishing degenerate geometry. Fifty-five individual curved-edge cases were refused. All 16,380 cube edge masks across four segment counts passed. Width regressions cover 0.1, 0.3 and 1 mm edge, face and vertex bevels and rejected inputs. Local feature size can still limit the offset. |
+| G12 | P1 | Some curved-surface bevels produce near-zero-area triangles | Verified | A bevel ending at a high-valence vertex now connects the remaining faces directly to the bevel profile. All 2,194 single-edge cases and 16,380 cube edge sets passed. A separate 11,496-case check covered all sphere, capsule, torus and icosphere edges at one through six segments with no surface contacts. Width and local feature size can still limit a bevel. |
 | G13 | P1 | Filling a hole often faces the new surface inward | Verified | Fill follows the neighboring boundary winding. All 1,190 single-face deletions and fills passed the directed-edge sweep. |
 | G14 | P1 | Bridge can reverse the sides of a closed connector | Verified | Bridge orients both ends. All 36 combinations of axes, direction, segment count and selection insertion order passed. |
 | G15 | P1 | The default Mirror can erase everything on the negative side | Verified | Mirror preserves a part entirely on either side. Copies at offsets +1 and −1 both produced twelve faces and volume two in the repair probe. |
