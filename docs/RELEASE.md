@@ -11,6 +11,19 @@ The release output here is unsigned. Keep signing material external. A green bui
 
 The Android gate writes `app/build/reports/runtime.cdx.json` and `app/build/reports/unsigned-build.json`. Archive both with the unsigned binaries. The inventory lists resolved JVM artifacts plus native inputs. Compare its entries with notices and review licenses separately. The build record binds the unsigned outputs to SHA-256 hashes and per-ABI ELF build IDs. Signing changes package hashes, so record new hashes for the signed files as well. The negative checks in `tools/test_release_manifest.py` reject swapped architectures and a bundle from a different build.
 
+### Check the release inputs
+
+The Linux release check compares every packaged native library in both archives. The engine must match its symbols. The AndroidX graphics binaries and stripped NDK C++ runtimes must match [the recorded inputs](release-provenance.json) for their own ABI. New native files, duplicate library entries, bundled font files and notice changes require review. The inventory records Maven license declarations, including the inherited ListenableFuture declaration, and the LLVM exception for libc++. Review actual distribution terms separately. No app license is inferred from dependencies.
+
+To refresh after an intentional dependency change, review the Gradle inventory and obtain the Manifold source archive identified in its [source record](../engine/third_party/manifold/README.md). Use the same Linux NDK and Gradle cache as the build. Keep the original record for comparison.
+
+```sh
+python3 tools/release_provenance.py /path/to/manifold.tar.gz > app/build/reports/proposed-inputs.json
+diff -u docs/release-provenance.json app/build/reports/proposed-inputs.json
+```
+
+The generator verifies the upstream archive digest, compares each vendored source file with the archive, checks the Maven artifacts and POMs, and derives the shipping library hashes from the AAR and NDK. It checks the packaged source notices against Manifold and the LLVM toolchain. Review changed declarations, archive contents and any new attribution requirements before replacing the record. A new license or inherited POM needs explicit handling in the generator. Keep the accepted record with the build inventory. The ordinary release check uses this record offline.
+
 ### Rehearse the optimized install
 
 After the Android build, run `ANDROID_SERIAL=emulator-5554 bash tools/device_gate.sh --with-release` on a fresh disposable emulator. GitHub runs this on API 28 and on API 35 with 16 KB pages. The script signs temporary copies of the debug APK, its test runner and the unsigned release APK with one disposable identity. It checks every named instrumented test against the Kotlin sources and checks cold start and restart in both builds. It validates four debug GLB exports, then installs the optimized APK over the debug app and verifies the installed file hash and package flags. The runner exercises the 2.0 migration fixture in both builds. Inspect the release results under `app/build/reports/device/release` and `device-api28/release` in the GitHub artifact.

@@ -9,8 +9,9 @@ import subprocess
 import tempfile
 import zipfile
 
-ABIS = ("arm64-v8a", "x86_64")
-LIB = "libthumbmesh_native.so"
+from release_provenance import ENGINE as LIB, GRAPHICS, LOCK, RUNTIME, TARGETS, verify_inputs, verify_packages
+
+ABIS = tuple(TARGETS)
 
 
 def sha256(data):
@@ -76,6 +77,22 @@ def write_manifest(root, sdk, apk, aab, badging):
             "purl": package,
             "hashes": [{"alg": "SHA-256", "content": row["sha256"]}],
         })
+    inputs = verify_inputs(root, ndk)
+    verify_packages(apk, aab, inputs)
+    print('Verified native inventory and third-party notices in APK and bundle.')
+    for component in components:
+        coordinate = ':'.join(component[k] for k in ('group', 'name', 'version'))
+        pom = inputs['apache2PomSha256'][coordinate]
+        component['licenses'] = [{'license': {'id': 'Apache-2.0'}}]
+        properties = [{'name': 'thumbmesh:pom-sha256', 'value': pom}]
+        if coordinate.startswith('com.google.guava:listenablefuture:'):
+            parent = inputs['apache2PomSha256']['com.google.guava:guava-parent:26.0-android']
+            properties.append({'name': 'thumbmesh:parent-pom-sha256', 'value': parent})
+        if coordinate.startswith('androidx.graphics:graphics-path:'):
+            for abi in ABIS:
+                path = f'lib/{abi}/{GRAPHICS}'
+                properties.append({'name': 'thumbmesh:sha256:' + path, 'value': inputs['nativeSha256'][path]})
+        component['properties'] = properties
     record = (root / 'engine/third_party/manifold/README.md').read_text()
     tag = re.search(r"manifold/tree/v([0-9.]+)\. ", record)[1]
     digest = re.search(r"Source archive SHA-256 ([0-9a-f]{64})", record)[1]
@@ -88,7 +105,8 @@ def write_manifest(root, sdk, apk, aab, badging):
     with zipfile.ZipFile(apk) as package:
         for abi in ABIS:
             components.append({
-                "type": "library", "name": "libc++_shared.so", "version": ndk,
+                "type": "library", "name": RUNTIME, "version": ndk,
+                "licenses": [{"expression": "Apache-2.0 WITH LLVM-exception"}],
                 "bom-ref": f"ndk-{ndk}-{abi}",
                 "properties": [{"name": "thumbmesh:abi", "value": abi}],
                 "hashes": [{"alg": "SHA-256", "content": sha256(package.read(f"lib/{abi}/libc++_shared.so"))}],
@@ -97,6 +115,7 @@ def write_manifest(root, sdk, apk, aab, badging):
         "bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
         "metadata": {"component": {"type": "application", "name": app, "version": version}},
         "components": components,
+        "properties": [{"name": "thumbmesh:provenance-sha256", "value": sha256((root / LOCK).read_bytes())}],
     }
     reports = root / "app/build/reports"
     bom = reports / "runtime.cdx.json"

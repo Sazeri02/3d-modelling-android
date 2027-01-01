@@ -26,10 +26,6 @@ with zipfile.ZipFile(outputs/'native-debug-symbols/release/native-debug-symbols.
 for path in (apk, aab):
     with zipfile.ZipFile(path) as archive:
         found = set()
-        for license in ('THIRD_PARTY.txt', 'Manifold-Apache-2.0.txt', 'LLVM.txt'):
-            suffix = 'assets/licenses/' + license
-            expected = (project/'app/src/main'/suffix).read_bytes()
-            assert expected and archive.read(('base/' if path == aab else '') + suffix) == expected
         for entry in archive.infolist():
             if not re.match(r'(base/)?lib/[^/]+/[^/]+\.so$',entry.filename):
                 continue
