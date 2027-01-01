@@ -124,6 +124,45 @@ class DocumentTest {
         assertTrue(N.nativeRemoveModifier(modifier))
     }
 
+    @Test fun nestedKeepWorldSurvivesUndoAndReload() {
+        val file = requireNotNull(repo.createProject("Hierarchy", 0))
+        val rootId = N.getSummary().activeObjectId
+        val parent = N.nativeAddPrimitive(0)
+        assertTrue(N.nativeSetParent(parent, rootId))
+        assertTrue(N.nativeSetObjectTransform(rootId, 3f, 2f, 1f, 0f, 0f, 0f, .01f, .01f, .01f))
+        assertTrue(N.nativeSetObjectTransform(parent, 1f, 2f, 3f, 0f, 0f, 0f, .01f, .01f, .01f))
+        val child = N.nativeAddPrimitive(0)
+        assertTrue(N.nativeSetObjectTransform(child, 4f, 3f, 2f, 0f, 0f, 0f, 1f, 1f, 1f))
+        fun checkCube(expectedParent: Int) {
+            val scene = N.getSummary()
+            assertEquals(expectedParent, scene.objects.single { it.id == child }.parentId)
+            val mesh = scene.diagnostics
+            assertEquals("Keep-world must preserve cube width", 1f, mesh.sizeX, .00001f)
+            assertEquals(1f, mesh.sizeY, .00001f)
+            assertEquals(1f, mesh.sizeZ, .00001f)
+        }
+        assertTrue(N.nativeSetParent(child, parent))
+        checkCube(parent)
+        assertTrue(N.nativeUndo())
+        checkCube(0)
+        assertTrue(N.nativeRedo())
+        checkCube(parent)
+        assertTrue(repo.saveCurrent(file))
+        assertTrue(repo.loadProject(file))
+        checkCube(parent)
+        assertTrue(N.nativeSetParent(child, 0))
+        checkCube(0)
+        val cube = N.getSummary().objects.single { it.id == child }
+        assertEquals(4f, cube.posX, .00001f)
+        assertEquals(3f, cube.posY, .00001f)
+        assertEquals(2f, cube.posZ, .00001f)
+        assertTrue(N.nativeSetObjectTransform(parent, 0f, 0f, 0f, 0f, 45f, 0f, 2f, 1f, 1f))
+        val revision = N.nativeDocumentRevision()
+        assertFalse(N.nativeSetParent(child, parent))
+        assertEquals(revision, N.nativeDocumentRevision())
+        checkCube(0)
+    }
+
     @Test fun measuredDimensionsFollowPreviewCancelUndoAndReload() {
         val file = requireNotNull(repo.createProject("Measure", 0))
         val baseline = N.getSummary().diagnostics

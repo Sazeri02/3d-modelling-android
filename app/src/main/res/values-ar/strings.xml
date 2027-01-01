@@ -340,7 +340,7 @@
     <string name="child_locks">تحقق من الأقفال وتحويلات المجسمات التابعة</string>
     <string name="joined">تم ضم المجسمات</string>
     <string name="join_error">تحقق من المعدّلات والأقفال وتحويلات المجسمات التابعة</string>
-    <string name="parent_error">تعذّر الحفاظ على التحويل. تحقق من الأقفال والقص والتبعيات الدائرية.</string>
+    <string name="parent_error">تعذّر الحفاظ على الموضع والشكل. تحقق من الأقفال والتبعيات الدائرية والقص ودقة الإحداثيات.</string>
     <string name="unparented">تم فك الارتباط</string>
     <string name="parented">تم ربط المجسم بالأصل</string>
     <string name="transform_updated">تم تحديث التحويل</string>

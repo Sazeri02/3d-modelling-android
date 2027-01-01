@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace tmesh {
@@ -138,11 +139,20 @@ struct Placement {
         matrix.decomposeTRS(position, q, scale);
         rotation = q.toEulerDegrees();
         if (!position.isFinite() || !rotation.isFinite() || !scale.isFinite()) return false;
-        const auto rebuilt = Mat4::trs(position, Quat::fromEulerDegrees(rotation), scale);
-        // A TRS node cannot store shear. Reject before modifying the hierarchy.
-        for (size_t i = 0; i < matrix.m.size(); ++i)
-            if (std::abs(matrix.m[i]-rebuilt.m[i]) > 1e-5f * std::max(1.f,std::abs(matrix.m[i]))) return false;
+        const Mat4 rebuilt = localMatrix();
+        // A small local basis can be magnified by an ancestor. Check each
+        // column relative to its own length, including reflected scales.
+        for (int col = 0; col < 3; ++col) {
+            if (scale[col] == 0) return false;
+            for (int row = 0; row < 3; ++row) {
+                const float error = std::abs(matrix(row,col) - rebuilt(row,col));
+                if (!(error <= 1e-5f * std::abs(scale[col]))) return false;
+            }
+        }
         return true;
+    }
+    Mat4 localMatrix() const {
+        return Mat4::trs(position, Quat::fromEulerDegrees(rotation), scale);
     }
     void apply(SceneObject& node) const {
         node.position = position;
@@ -150,6 +160,54 @@ struct Placement {
         node.scale = scale;
     }
 };
+
+// Recompose in worldMatrix's leaf-to-root order. Rounding at an ancestor
+// can move a distant descendant even when the child's own corners match.
+bool preservesSubtree(const Scene& scene, uint32_t root, uint32_t parent, const Mat4& replacement) {
+    std::unordered_map<uint32_t, const SceneObject*> nodes;
+    std::unordered_map<uint32_t, std::vector<uint32_t>> children;
+    for (const auto& obj : scene.objects) {
+        nodes[obj.id] = &obj;
+        if (obj.parentId) children[obj.parentId].push_back(obj.id);
+    }
+    auto accumulate = [&](uint32_t id, Mat4& result) {
+        for (size_t i = 0; id && i < nodes.size(); ++i) {
+            const auto it = nodes.find(id);
+            if (it == nodes.end()) return false;
+            result = it->second->localMatrix() * result;
+            id = it->second->parentId;
+        }
+        return id == 0;
+    };
+    std::vector<uint32_t> queue{root};
+    for (size_t i = 0; i < queue.size(); ++i) {
+        const auto* obj = nodes.at(queue[i]);
+        Mat4 suffix = Mat4::identity();
+        for (auto* node = obj; node->id != root; node = nodes.at(node->parentId))
+            suffix = node->localMatrix() * suffix;
+        Mat4 before = nodes.at(root)->localMatrix() * suffix;
+        Mat4 after = replacement * suffix;
+        if (!accumulate(nodes.at(root)->parentId, before) || !accumulate(parent, after)) return false;
+
+        auto bounds = obj->baseMesh.bounds();
+        if (!obj->modifiers.empty()) {
+            const auto evaluated = scene.ensureEvaluated(obj->id).bounds();
+            if (evaluated.valid()) bounds.expand(evaluated);
+        }
+        if (!bounds.valid()) bounds.expand(Vec3{});
+        for (int mask = 0; mask < 8; ++mask) {
+            const Vec3 corner{mask & 1 ? bounds.max.x : bounds.min.x,
+                              mask & 2 ? bounds.max.y : bounds.min.y,
+                              mask & 4 ? bounds.max.z : bounds.min.z};
+            const auto drift = before.transformPoint(corner) - after.transformPoint(corner);
+            if (!(drift.length() <= 1e-5f)) return false; // 0.01 mm
+        }
+        const auto it = children.find(obj->id);
+        if (it != children.end())
+            for (auto id : it->second) queue.push_back(id);
+    }
+    return true;
+}
 
 bool compensateChildren(Scene& scene, uint32_t id, const Mat4& change) {
     std::vector<std::pair<SceneObject*, Placement>> plan;
@@ -309,9 +367,18 @@ bool Scene::setParent(uint32_t childId, uint32_t newParentId, bool keepWorldTran
     }
 
     if (keepWorldTransform) {
-        Mat4 parent = newParentId ? worldMatrix(newParentId) : Mat4::identity();
+        const Mat4 parent = worldMatrix(newParentId);
+        Mat4 inverse;
+        if (!parent.tryInverse(inverse)) return false;
+        const Mat4 world = worldMatrix(childId);
+        // Subtract origins before scaling to avoid cancellation of two large
+        // translated quantities in inverse * world.
+        Mat4 relative = inverse * world;
+        const Vec3 offset = inverse.transformVector(world.transformPoint({}) - parent.transformPoint({}));
+        for (int i = 0; i < 3; ++i) relative(i,3) = offset[i];
         Placement local;
-        if (!local.read(parent.inverse() * worldMatrix(childId))) return false;
+        if (!local.read(relative) ||
+            !preservesSubtree(*this, childId, newParentId, local.localMatrix())) return false;
         local.apply(*child);
     }
     child->parentId = newParentId;

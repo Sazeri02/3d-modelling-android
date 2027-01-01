@@ -340,7 +340,7 @@
     <string name="child_locks">Check locks and child transforms</string>
     <string name="joined">Joined objects</string>
     <string name="join_error">Check modifiers, locks and child transforms</string>
-    <string name="parent_error">Cannot preserve transform. Check locks, shear and cycles.</string>
+    <string name="parent_error">Cannot preserve position and shape. Check locks, cycles, shear and coordinate precision.</string>
     <string name="unparented">Unparented</string>
     <string name="parented">Parented</string>
     <string name="transform_updated">Transform updated</string>

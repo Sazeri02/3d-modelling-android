@@ -145,6 +145,69 @@ static void transformAndCancel() {
     REQUIRE(!s.findObject(child)->parentId);
 }
 
+static void nestedKeepWorld() {
+    for (float scale : {.001f, .01f, .1f, 1.f, 10.f}) {
+        for (float sign : {1.f, -1.f}) {
+            Scene scene, reopened;
+            REQUIRE(scene.setObjectTransform(1, {3,2,1}, {}, {sign*scale,scale,scale}));
+            auto parent = scene.addPrimitive(PrimitiveType::Cube, "Nested");
+            REQUIRE(scene.setObjectTransform(parent, {1,2,3}, {}, {scale,scale,scale}));
+            REQUIRE(scene.setParent(parent, 1, false));
+            auto child = scene.addPrimitive(PrimitiveType::Cube, "Child");
+            REQUIRE(scene.setObjectTransform(child, {4,3,2}, {30,45,60}, {1,1,1}));
+            auto leaf = scene.addPrimitive(PrimitiveType::Cube, "Leaf", {.25f,.5f,.75f});
+            REQUIRE(scene.setParent(leaf, child, false));
+            // A retained modifier must keep the evaluated shape in place too.
+            REQUIRE(scene.addModifier(leaf, ModifierType::Array));
+            auto initial = scene;
+            auto check = [&](const Scene& current) {
+                for (auto id : {child, leaf}) {
+                    auto before = initial.worldMatrix(id), after = current.worldMatrix(id);
+                    const auto& mesh = initial.ensureEvaluated(id);
+                    REQUIRE(mesh.vertices.size() == current.ensureEvaluated(id).vertices.size());
+                    for (const auto& vertex : mesh.vertices)
+                        REQUIRE((before.transformPoint(vertex.pos) -
+                                 after.transformPoint(vertex.pos)).length() <= 1e-5f);
+                }
+            };
+            REQUIRE(scene.setParent(child, parent, true));
+            check(scene);
+            auto bytes = io::serializeScene(scene);
+            REQUIRE(io::deserializeScene(bytes.data(), bytes.size(), reopened));
+            REQUIRE(reopened.findObject(child)->parentId == parent);
+            check(reopened);
+            REQUIRE(reopened.setParent(child, 0, true));
+            check(reopened);
+        }
+    }
+    // The root at zero could be preserved under a very distant parent, but a
+    // descendant offset by one metre would be rounded back to zero.
+    {
+        Scene s;
+        REQUIRE(s.setObjectTransform(1, {1e9f,0,0}, {}, {1,1,1}));
+        auto child = s.addPrimitive(PrimitiveType::Cube, "Child");
+        auto leaf = s.addPrimitive(PrimitiveType::Cube, "Leaf", {1,0,0});
+        REQUIRE(s.setParent(leaf, child, false));
+        auto bytes = io::serializeScene(s);
+        REQUIRE(!s.setParent(child, 1, true));
+        REQUIRE(io::serializeScene(s) == bytes);
+        REQUIRE(s.setParent(leaf, 0, true));
+        REQUIRE(s.setParent(child, 1, true));
+    }
+    // A singular imported parent, amplified shear and a parent too distant
+    // for float positions must leave the document byte-for-byte unchanged.
+    for (int mode = 0; mode < 3; ++mode) {
+        Scene s;
+        auto child = s.addPrimitive(PrimitiveType::Cube, "Child", {4,3,2});
+        if (mode == 0) s.findObject(1)->scale.x = 0;
+        if (mode == 1) REQUIRE(s.setObjectTransform(1, {}, {0,45,0}, {2e6f,1e6f,1e6f}));
+        if (mode == 2) REQUIRE(s.setObjectTransform(1, {1e9f,0,0}, {}, {1,1,1}));
+        auto bytes = io::serializeScene(s);
+        REQUIRE(!s.setParent(child, 1, true));
+        REQUIRE(io::serializeScene(s) == bytes);
+    }
+}
+
 static void circularCutters() {
     Scene s;
     for (int i=2; i<=5; ++i)
@@ -484,6 +547,7 @@ int main() {
     extrusionLimits();
     durableProjects();
     transformAndCancel();
+    nestedKeepWorld();
     dependencies();
     circularCutters();
     exchange();
