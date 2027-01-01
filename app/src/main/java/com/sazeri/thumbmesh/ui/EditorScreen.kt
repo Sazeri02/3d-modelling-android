@@ -219,7 +219,8 @@ fun EditorScreen(
                     modalOp = initial
                     toast("Drag canvas or scrub pill, then ✓")
                 } else {
-                    toast("Select valid elements first")
+                    toast(if (kind == ModalOpKind.Extrude) context.getString(R.string.extrude_unavailable)
+                        else "Select valid elements first")
                 }
             }
         ) {
@@ -236,7 +237,10 @@ fun EditorScreen(
         val view = glView ?: return
         view.preview {
             if (!NativeEngine.nativeUpdateModalOp(next.primary, next.secondary, next.intParam, next.flagParam, ax)) {
-                view.post { if (modalOp == next) toast("Invalid preview. Adjust the value or cancel.") }
+                view.post {
+                    if (modalOp == next) toast(if (next.kind == ModalOpKind.Extrude)
+                        context.getString(R.string.extrude_invalid) else "Invalid preview. Adjust the value or cancel.")
+                }
             }
         }
     }
@@ -290,7 +294,7 @@ fun EditorScreen(
     }
 
     LaunchedEffect(glView, currentFileName, summary.revision) { glView?.requestRender() }
-    var savedRevision by remember(currentFileName) { mutableStateOf(summary.revision) }
+    var savedRevision by remember(currentFileName) { androidx.compose.runtime.mutableLongStateOf(summary.revision) }
     LaunchedEffect(currentFileName, summary.revision) {
         if (savedRevision != summary.revision) {
             delay(1500)

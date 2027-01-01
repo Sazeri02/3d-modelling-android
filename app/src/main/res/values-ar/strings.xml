@@ -190,4 +190,6 @@
     <string name="weld_limit">تعذر حساب اللحام. تحقق من المسافة وحجم النموذج.</string>
     <string name="weld_pairs">أزواج الدمج · %1$d\nأمثلة (المصدر إلى الهدف) · %2$s</string>
     <string name="weld_loss">العناصر التي ستُحذف من الشبكة الأساسية\nالرؤوس %1$d، الأوجه %2$d، الزوايا %3$d\nعلامات الحدة %4$d، الثنيات %5$d</string>
+    <string name="extrude_unavailable">حدد حواف أو أوجه. جرّب محورًا آخر أو منطقة أصغر.</string>
+    <string name="extrude_invalid">البثق غير صالح. استخدم مسافة غير صفرية واتجاهًا يُنشئ أوجهًا جانبية.</string>
 </resources>

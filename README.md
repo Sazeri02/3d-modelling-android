@@ -8,6 +8,8 @@ Open a template or create a project in the gallery. Pick an object, vertex, edge
 
 Scroll the toolbar for framing, pivot controls and shortcuts. In short windows, tap **Views** in the dock for snapping and camera controls. On narrow screens, the file menu also contains shading and wireframe controls. In the object inspector, enter position in metres, rotation in degrees and dimensionless scale. World dimensions show the evaluated bounding box. A transform with shear that cannot be expressed by the document's local translation, rotation and scale fields is refused. Apply live modifiers before freezing transforms or moving an origin. Check the result before deleting a Boolean operand.
 
+For **Extrude**, select faces or edges. Separate face regions follow their own normal directions. A distance of zero cancels the preview geometry. Enter a nonzero distance to resume, or cancel the tool. A region without a usable direction or with a boundary edge parallel to the extrusion path can be refused.
+
 For **Loop Cut**, select an edge bordering a quad. The cut follows the strip and inserts matching vertices in any end cap. Edges bordered only by triangles or other non-quad faces have no quad strip to cut.
 
 Use **Tools → Deform → Weld** to join nearby vertices. Start in vertex mode and select at least two vertices, or deliberately choose **All vertices of the active mesh**. Preview uses world distance on the base mesh. It lists sample source and destination indices and how many vertices, corners, faces, sharp marks and creases would disappear. Check the counts before applying. A weld that removes every face is blocked. Smaller disconnected parts can still disappear. Use Undo to restore the original mesh.

@@ -925,6 +925,16 @@ bool Scene::updateModalOpSession(float primaryValue, float secondaryValue, int i
     SceneObject* obj = findObject(session.targetObjectId);
     if (!obj || obj->locked) return false;
 
+    auto invalidExtrusion = [&]() {
+        obj->baseMesh = session.baseSnapshot;
+        session.extrusion.clear();
+        session.previewValid = false;
+        markObjectAndDependentsDirty(obj->id);
+        return false;
+    };
+    if (session.opType == ModalOpType::Extrude && (!std::isfinite(primaryValue) || primaryValue == 0))
+        return invalidExtrusion();
+
     // A distance change never changes the cap or wall connectivity. Reuse
     // the compacted indices, but always calculate from the original positions.
     if (session.previewValid && !session.extrusion.empty() &&
@@ -932,9 +942,12 @@ bool Scene::updateModalOpSession(float primaryValue, float secondaryValue, int i
         obj->baseMesh.geometryVersion() == session.extrusionVersion &&
         worldMatrix(obj->id).m == session.extrusionWorld.m) {
         const auto toLocal = session.extrusionWorld.inverse();
-        for (const auto& point : session.extrusion)
-            obj->baseMesh.vertices[point.index].pos =
-                toLocal.transformPoint(point.origin + point.direction * primaryValue);
+        for (const auto& point : session.extrusion) {
+            auto next = point.origin + point.direction * primaryValue;
+            auto local = toLocal.transformPoint(next);
+            if (!local.isFinite() || (next-point.origin).lengthSq() == 0) return invalidExtrusion();
+            obj->baseMesh.vertices[point.index].pos = local;
+        }
         obj->baseMesh.recomputeNormals();
         session.extrusionVersion = obj->baseMesh.geometryVersion();
         session.primaryValue = primaryValue;

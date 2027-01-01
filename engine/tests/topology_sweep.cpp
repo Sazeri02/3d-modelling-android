@@ -246,11 +246,22 @@ int main() {
             auto m = makeCube();
             for (int i = 0; i < 6; ++i)
                 m.faces[i].selected = (mask >> i) & 1;
+            auto initial = m;
             auto r = op < 3 ? ops::extrudeFaces(m, .2f, AxisLock::Free, ops::ExtrudeMode(op))
                             : ops::insetFaces(m, .2f, 0, op == 4);
+            if (!r.ok && op==0) {
+                if (initial.vertices.size()!=m.vertices.size() || initial.faces.size()!=m.faces.size())
+                    throw runtime_error("Region refusal changed mesh size");
+                for (size_t j=0; j<m.vertices.size(); ++j)
+                    if ((initial.vertices[j].pos-m.vertices[j].pos).lengthSq()!=0)
+                        throw runtime_error("Region refusal moved a vertex");
+                for (size_t j=0; j<m.faces.size(); ++j)
+                    if (initial.faces[j].verts!=m.faces[j].verts || initial.faces[j].selected!=m.faces[j].selected)
+                        throw runtime_error("Region refusal changed topology or selection");
+            }
             g.add(m, r.ok, "mask=" + to_string(mask));
         }
-        if (g.rejected > (op == 0 ? 19 : 0)) return 1;
+        if (g.rejected > (op == 0 ? 16 : 0)) return 1;
         g.print("cube face op=" + to_string(op));
     }
     for (int i : {0, 2, 3, 4, 5, 6, 7, 8, 9, 10}) {

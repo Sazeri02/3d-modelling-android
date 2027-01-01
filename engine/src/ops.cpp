@@ -248,15 +248,29 @@ OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode ext
     }
     if (selFaces.empty()) return {false, 0, "Select one or more faces first"};
 
+    if (!std::isfinite(distance) || distance == 0) return {false,0,"Enter a nonzero distance"};
+    auto locked = [&](Vec3 normal) {
+        if (axis == AxisLock::X) return Vec3{1,0,0};
+        if (axis == AxisLock::Y) return Vec3{0,1,0};
+        if (axis == AxisLock::Z) return Vec3{0,0,1};
+        return normal;
+    };
+    auto canMove = [&](Vec3 from, Vec3 dir) {
+        Vec3 to = from + dir*distance;
+        return to.isFinite() && (to-from).lengthSq()>0;
+    };
     mesh.recomputeNormals();
-
     if (extrudeMode == ExtrudeMode::Individual) {
+        for (auto fi : selFaces) {
+            const auto& f = mesh.faces[fi];
+            const auto dir = locked(f.normal);
+            if (std::fabs(dir.dot(f.normal)) <= 1e-6f) return {false,0,"Tangent extrusion"};
+            for (auto vi : f.verts)
+                if (!canMove(mesh.vertices[vi].pos,dir)) return {false,0,"Invalid extrusion distance"};
+        }
         for (uint32_t fi : selFaces) {
             Face fCopy = mesh.faces[fi];
-            Vec3 moveDir = fCopy.normal;
-            if (axis == AxisLock::X) moveDir = {1.0f, 0.0f, 0.0f};
-            else if (axis == AxisLock::Y) moveDir = {0.0f, 1.0f, 0.0f};
-            else if (axis == AxisLock::Z) moveDir = {0.0f, 0.0f, 1.0f};
+            Vec3 moveDir = locked(fCopy.normal);
             Vec3 delta = moveDir * distance;
 
             size_t n = fCopy.verts.size();
@@ -278,55 +292,65 @@ OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode ext
         return {true, static_cast<uint32_t>(selFaces.size()), "Extruded individual faces"};
     }
 
-    // Region or AlongNormals extrusion
-    struct DirEdge { uint32_t u, v; uint32_t mat; bool smooth; };
-    std::unordered_map<EdgeKey, int, EdgeKeyHash> selEdgeCount;
-    for (uint32_t fi : selFaces) {
-        const auto& fv = mesh.faces[fi].verts;
+    // Region direction belongs to one edge-connected patch. In particular,
+    // two opposite cube caps can be extruded together without cancellation.
+    struct DirEdge { uint32_t u, v, mat; bool smooth; };
+    struct Incident { uint32_t first, count; };
+    std::unordered_map<EdgeKey, Incident, EdgeKeyHash> incidents;
+    std::vector<uint32_t> parent(selFaces.size());
+    auto root = [&](uint32_t i) {
+        while (parent[i] != i) {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        return i;
+    };
+    for (uint32_t p=0; p<selFaces.size(); ++p) {
+        parent[p] = p;
+        const auto& fv = mesh.faces[selFaces[p]].verts;
         for (size_t i = 0; i < fv.size(); ++i) {
-            selEdgeCount[EdgeKey(fv[i], fv[(i + 1) % fv.size()])]++;
+            auto& entry = incidents[EdgeKey(fv[i],fv[(i+1)%fv.size()])];
+            if (++entry.count == 1) entry.first = p;
+            else if (entry.count == 2) parent[root(p)] = root(entry.first);
+            else return {false,0,"Non-manifold region"};
         }
     }
-
-    Vec3 avgNormal{};
-    for (uint32_t fi : selFaces) avgNormal += mesh.faces[fi].normal;
-    if (extrudeMode == ExtrudeMode::Region && avgNormal.lengthSq() < 1e-10f && axis == AxisLock::Free)
-        return {false, 0, "Opposing faces need Individual or Along Normals"};
-    avgNormal = avgNormal.normalized({0.0f, 1.0f, 0.0f});
-
-    Vec3 regionMoveDir = avgNormal;
-    if (axis == AxisLock::X) regionMoveDir = {1.0f, 0.0f, 0.0f};
-    else if (axis == AxisLock::Y) regionMoveDir = {0.0f, 1.0f, 0.0f};
-    else if (axis == AxisLock::Z) regionMoveDir = {0.0f, 0.0f, 1.0f};
+    std::vector<Vec3> normals(selFaces.size());
+    for (uint32_t p=0; p<selFaces.size(); ++p)
+        normals[root(p)] += mesh.faces[selFaces[p]].normal;
 
     std::vector<DirEdge> boundary;
-    std::unordered_set<uint32_t> oldVerts;
-    std::unordered_map<uint32_t, Vec3> vertSelNormal;
-
-    for (uint32_t fi : selFaces) {
-        const auto& f = mesh.faces[fi];
+    struct Direction { uint32_t patch; Vec3 sum; };
+    std::unordered_map<uint32_t,Direction> vertex;
+    for (uint32_t p=0; p<selFaces.size(); ++p) {
+        const auto& f = mesh.faces[selFaces[p]];
+        auto patch = root(p);
         for (size_t i = 0; i < f.verts.size(); ++i) {
-            uint32_t u = f.verts[i];
-            uint32_t v = f.verts[(i + 1) % f.verts.size()];
-            oldVerts.insert(u);
-            vertSelNormal[u] += f.normal;
-            if (selEdgeCount[EdgeKey(u, v)] == 1) {
-                boundary.push_back({u, v, f.materialIndex, f.smooth});
-            }
+            uint32_t u = f.verts[i], v = f.verts[(i+1)%f.verts.size()];
+            auto [it, added] = vertex.try_emplace(u,Direction{patch,{}});
+            if (!added && it->second.patch != patch)
+                return {false,0,"Regions sharing only a vertex need separate extrusions"};
+            it->second.sum += f.normal;
+            if (incidents.at(EdgeKey(u,v)).count == 1)
+                boundary.push_back({u,v,f.materialIndex,f.smooth});
         }
     }
-
-    if (extrudeMode == ExtrudeMode::Region) {
-        for (const auto& e : boundary) {
-            const auto edge = mesh.vertices[e.u].pos - mesh.vertices[e.v].pos;
-            if (edge.cross(regionMoveDir).lengthSq() <= 1e-12f * edge.lengthSq())
-                return {false, 0, "Extrusion parallel to a boundary edge"};
-        }
+    for (auto& [vi, data] : vertex) {
+        Vec3 d = extrudeMode == ExtrudeMode::AlongNormals ? data.sum : locked(normals[data.patch]);
+        if (d.lengthSq() < 1e-10f) return {false,0,"Region has no extrusion direction"};
+        data.sum = d.normalized();
+        if (!canMove(mesh.vertices[vi].pos,data.sum))
+            return {false,0,"Distance is outside local precision"};
+    }
+    for (const auto& e : boundary) {
+        Vec3 edge = mesh.vertices[e.u].pos - mesh.vertices[e.v].pos;
+        for (auto v : {e.u, e.v})
+            if (edge.cross(vertex.at(v).sum).lengthSq() <= 1e-12f*edge.lengthSq())
+                return {false,0,"Extrusion parallel to a boundary edge"};
     }
     std::unordered_map<uint32_t, uint32_t> dupMap;
-    for (uint32_t vi : oldVerts) {
-        Vec3 direction = extrudeMode == ExtrudeMode::AlongNormals
-                       ? vertSelNormal[vi].normalized(avgNormal) : regionMoveDir;
+    for (auto& [vi, data] : vertex) {
+        Vec3 direction = data.sum;
         dupMap[vi] = mesh.addVertex(mesh.vertices[vi].pos + direction * distance, false, mesh.vertices[vi].uv);
         if (motion) motion->push_back({dupMap[vi], mesh.vertices[vi].pos, direction});
     }
@@ -351,6 +375,13 @@ OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode ext
 
 OpResult extrudeEdges(Mesh& mesh, const Vec3& delta) {
     if (mesh.selectedEdges.empty()) return {false, 0, "Select edges first"};
+    if (!delta.isFinite() || delta.lengthSq() == 0) return {false,0,"Invalid extrusion distance"};
+    for (auto e : mesh.selectedEdges) {
+        if (e.b >= mesh.vertices.size() || mesh.findEdgeIndex(e.a,e.b)<0) return {false,0,"Invalid edge"};
+        const auto edge = mesh.vertices[e.a].pos-mesh.vertices[e.b].pos;
+        if (edge.cross(delta).lengthSq() <= 1e-12f*edge.lengthSq()*delta.lengthSq())
+            return {false,0,"Extrusion parallel to an edge"};
+    }
     mesh.ensureTopology();
 
     std::vector<EdgeKey> edges(mesh.selectedEdges.begin(), mesh.selectedEdges.end());

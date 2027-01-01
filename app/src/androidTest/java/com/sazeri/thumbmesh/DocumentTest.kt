@@ -166,6 +166,24 @@ class DocumentTest {
         assertTrue(result.diagnostics.watertight)
     }
 
+    @Test fun zeroDistanceCannotCommitOrLeaveCollapsedWalls() {
+        requireNotNull(repo.createProject("Extrusion", 0))
+        val start = N.nativeDocumentRevision()
+        repeat(3) { mode ->
+            assertTrue(N.nativeBeginSession(4, 0))
+            assertFalse(N.nativeUpdateModalOp(0f, 0f, mode, false, 0))
+            assertTrue(N.nativeUpdateModalOp(.25f, 0f, mode, false, 0))
+            assertEquals(20, N.getSummary().totalTriangles)
+            assertFalse(N.nativeUpdateModalOp(0f, 0f, mode, false, 0))
+            assertEquals(12, N.getSummary().totalTriangles)
+            assertTrue(N.nativeUpdateModalOp(.1f, 0f, mode, false, 0))
+            assertFalse(N.nativeUpdateModalOp(0f, 0f, mode, false, 0))
+            assertFalse(N.nativeCommitSession())
+            assertEquals(12, N.getSummary().totalTriangles)
+            assertEquals(start, N.nativeDocumentRevision())
+        }
+    }
+
     @Test fun weldRequiresCurrentPreviewAndExplicitScope() {
         val file = requireNotNull(repo.createProject("Weld", 0))
         val small = N.getSummary().activeObjectId

@@ -232,6 +232,45 @@ static void exchange() {
     REQUIRE(!m.diagnose().watertight);
 }
 
+static void extrusionLimits() {
+    for (int mode=0; mode<=2; ++mode) {
+        for (float invalid : {0.f, NAN, INFINITY, 1e-30f}) {
+            Scene live;
+            REQUIRE(live.beginSession(ModalOpType::Extrude, AxisLock::Free));
+            auto update = [&](float value) { return live.updateModalOpSession(value,0,mode,false,AxisLock::Free); };
+            REQUIRE(!update(invalid));
+            REQUIRE(update(.3f));
+            REQUIRE(!update(invalid));
+            REQUIRE(live.activeObject()->baseMesh.faces.size()==6 && !live.session.previewValid);
+            REQUIRE(update(.2f));
+            REQUIRE(live.activeObject()->baseMesh.faces.size()==10);
+            REQUIRE(!update(invalid));
+            REQUIRE(live.commitSession().empty());
+            REQUIRE(live.activeObject()->baseMesh.diagnose().watertight);
+            REQUIRE(live.activeObject()->baseMesh.faces.size()==6);
+        }
+    }
+    for (int axis=0; axis<3; ++axis) {
+        auto cube = makeCube();
+        cube.recomputeNormals();
+        for (auto& f : cube.faces)
+            f.selected = std::abs(axis==0 ? f.normal.x : axis==1 ? f.normal.y : f.normal.z)>.99f;
+        REQUIRE(ops::extrudeFaces(cube,.2f,AxisLock::Free,ops::ExtrudeMode::Region).ok);
+        REQUIRE(cube.faces.size()==14 && cube.diagnose().watertight);
+        REQUIRE(std::abs(cube.signedVolume()-1.4)<1e-5);
+    }
+    auto plane = makePlane(1,1);
+    plane.faces[0].selected = true;
+    for (auto mode : {ops::ExtrudeMode::Region,ops::ExtrudeMode::Individual})
+        REQUIRE(!ops::extrudeFaces(plane,.5f,AxisLock::X,mode).ok);
+    auto e = plane.edges()[0];
+    plane.setEdgeSelected(e.v0,e.v1,true);
+    REQUIRE(!ops::extrudeEdges(plane,{}).ok);
+    REQUIRE(!ops::extrudeEdges(plane,plane.vertices[e.v1].pos-plane.vertices[e.v0].pos).ok);
+    REQUIRE(plane.vertices.size()==4 && plane.faces.size()==1);
+    std::cout<<"Independent opposing regions, tangent edges, invalid preview recovery and commit refusals passed\n";
+}
+
 static void extrusionPreviews() {
     for (int mode = 0; mode <= 2; ++mode) {
         Scene base;
@@ -380,6 +419,7 @@ int main() {
     weldScopes();
     sharedSceneBudget();
     extrusionPreviews();
+    extrusionLimits();
     durableProjects();
     transformAndCancel();
     dependencies();

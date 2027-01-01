@@ -189,5 +189,7 @@
     <string name="weld_empty">Cannot apply. This would remove every face.</string>
     <string name="weld_limit">Unable to calculate this weld. Check the distance and model size.</string>
     <string name="weld_pairs">Pairs to merge · %1$d\nExamples (source → target) · %2$s</string>
-    <string name="weld_loss">Base mesh reductions\n%1$d vertices, %2$d faces, %3$d corners\n%4$d sharp marks, %5$d creases</string>
+    <string name="weld_loss">Base mesh reductions\nVertices %1$d · Faces %2$d · Corners %3$d\nSharp marks %4$d · Creases %5$d</string>
+    <string name="extrude_unavailable">Select edges or faces. Try a different axis or a smaller region.</string>
+    <string name="extrude_invalid">Invalid extrusion. Use a nonzero distance and a direction that creates side walls.</string>
 </resources>
