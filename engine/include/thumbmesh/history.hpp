@@ -4,13 +4,15 @@
 
 #include <cstdint>
 #include <string>
+#include <memory>
 #include <vector>
 
 namespace tmesh {
 
 struct HistoryEntry {
     std::string label;
-    std::vector<uint8_t> compressedSnapshot; // compressed .tmesh v2 state
+    // Save workers retain an immutable version while editing continues.
+    std::shared_ptr<const std::vector<uint8_t>> compressedSnapshot;
 };
 
 // Compressed, memory-budgeted Undo/Redo history stack supporting 128+ steps and crash-safe persistence.
@@ -35,6 +37,7 @@ public:
     std::string redoLabel() const;
 
     // Embed the undo cursor with exactly the scene that will be published.
+    bool readCurrent(std::vector<uint8_t>& scene) const;
     bool matches(const std::vector<uint8_t>& scene) const;
     void synchronize(const std::vector<uint8_t>& scene);
     std::vector<uint8_t> encode() const;

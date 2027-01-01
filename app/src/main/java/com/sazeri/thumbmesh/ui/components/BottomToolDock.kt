@@ -73,6 +73,8 @@ fun BottomToolDock(
     pivot: String,
     onPivot: () -> Unit,
     onShortcuts: () -> Unit,
+    snapTarget: String,
+    cycleSnapTarget: () -> Unit,
     onExtrude: () -> Unit,
     onInset: () -> Unit,
     onBevel: () -> Unit,
@@ -192,7 +194,7 @@ fun BottomToolDock(
             ) {
                 Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Frame", tint = StudioColors.TextPrimary, modifier = Modifier.size(17.dp))
             }
-            listOf("Frame all" to onFrameAll, "Pivot · $pivot" to onPivot, "Shortcuts" to onShortcuts).forEach { (label, action) ->
+            listOf("Frame all" to onFrameAll, "Pivot · $pivot" to onPivot, "Move snap · $snapTarget" to cycleSnapTarget, "Shortcuts" to onShortcuts).forEach { (label, action) ->
                 Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(10.dp)).background(StudioColors.SurfaceElevated)
                     .clickable(onClick = action).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {

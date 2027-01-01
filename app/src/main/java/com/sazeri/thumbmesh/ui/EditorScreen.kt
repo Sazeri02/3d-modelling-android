@@ -291,6 +291,7 @@ fun EditorScreen(
             NativeEngine.nativeSetShadingMode(shadingMode.code)
             NativeEngine.nativeSetAxisGuide(axisLock.code)
             NativeEngine.nativeSetViewportFlags(showGrid, wireOverlay, showBackfaces)
+            NativeEngine.nativeSetMoveSnap(snapSettings.moveSnap.code)
             NativeEngine.nativeSetSnapConfig(snapSettings.enabled, snapSettings.gridStep, snapSettings.angleStepDeg)
         }
     }
@@ -794,6 +795,16 @@ fun EditorScreen(
                 pivot = summary.pivotMode.label,
                 onPivot = { showPivot = true },
                 onShortcuts = { showShortcuts = true },
+                snapTarget = snapSettings.moveSnap.label,
+                cycleSnapTarget = {
+                    val next = snapSettings.copy(enabled = true, moveSnap = snapSettings.moveSnap.next())
+                    snapSettings = next
+                    runGL(refreshSummary = false) {
+                        NativeEngine.nativeSetSnapConfig(true, next.gridStep, next.angleStepDeg)
+                        NativeEngine.nativeSetMoveSnap(next.moveSnap.code)
+                    }
+                    toast("Move snap · ${next.moveSnap.label}")
+                },
                 onExtrude = { startModalOp(ModalOpKind.Extrude) },
                 onInset = { startModalOp(ModalOpKind.Inset) },
                 onBevel = { startModalOp(ModalOpKind.Bevel) },

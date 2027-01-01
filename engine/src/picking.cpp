@@ -454,7 +454,7 @@ Vec3 snapPosition(
     float bestDistSq = cfg.vertexSnapRadius * cfg.vertexSnapRadius;
     bool snappedToFeature = false;
 
-    if (cfg.snapVertex || cfg.snapMidpoint) {
+    if (cfg.snapVertex || cfg.snapMidpoint || cfg.snapEdge) {
         for (const auto& obj : scene.objects) {
             if (!obj.visible || obj.id == ignoreObjectId) continue;
             Mat4 world = scene.worldMatrix(obj.id);
@@ -478,13 +478,18 @@ Vec3 snapPosition(
                     }
                 }
             }
-            if (cfg.snapMidpoint) {
+            if (cfg.snapMidpoint || cfg.snapEdge) {
                 for (const auto& e : mesh.edges()) {
-                    Vec3 mid = world.transformPoint((mesh.vertices[e.v0].pos + mesh.vertices[e.v1].pos) * 0.5f);
-                    float dSq = (mid - candidate).lengthSq();
+                    const Vec3 a = world.transformPoint(mesh.vertices[e.v0].pos);
+                    const Vec3 ab = world.transformPoint(mesh.vertices[e.v1].pos) - a;
+                    float t = .5f;
+                    if (cfg.snapEdge && ab.lengthSq() > 0)
+                        t = std::clamp((candidate - a).dot(ab) / ab.lengthSq(), 0.f, 1.f);
+                    const Vec3 feature = a + ab * t;
+                    const float dSq = (feature - candidate).lengthSq();
                     if (dSq < bestDistSq) {
                         bestDistSq = dSq;
-                        result = mid;
+                        result = feature;
                         snappedToFeature = true;
                     }
                 }

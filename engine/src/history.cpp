@@ -20,7 +20,7 @@ void History::clear() {
 size_t History::memoryUsageBytes() const {
     size_t total = 0;
     for (const auto& e : entries_) {
-        total += e.label.size() + e.compressedSnapshot.size();
+        total += e.label.size() + e.compressedSnapshot->size();
     }
     return total;
 }
@@ -55,7 +55,7 @@ void History::push(const Scene& scene, const std::string& label) {
         return;
     }
     entry.label = label.size() <= 1024 ? label : "Edit";
-    entry.compressedSnapshot = io::compressBytes(raw.data(), raw.size());
+    entry.compressedSnapshot = std::make_shared<const std::vector<uint8_t>>(io::compressBytes(raw.data(), raw.size()));
     entries_.push_back(std::move(entry));
     cursor_ = static_cast<int>(entries_.size()) - 1;
     enforceBudget();
@@ -82,7 +82,7 @@ bool History::undo(Scene& scene) {
     if (!verifyCursor(scene) || !canUndo()) return false;
     int prevCursor = cursor_;
     --cursor_;
-    const auto& comp = entries_[static_cast<size_t>(cursor_)].compressedSnapshot;
+    const auto& comp = *entries_[static_cast<size_t>(cursor_)].compressedSnapshot;
     std::vector<uint8_t> raw;
     if (!io::decompressBytes(comp.data(), comp.size(), raw) ||
         !io::deserializeScene(raw.data(), raw.size(), scene)) {
@@ -96,7 +96,7 @@ bool History::redo(Scene& scene) {
     if (!verifyCursor(scene) || !canRedo()) return false;
     int prevCursor = cursor_;
     ++cursor_;
-    const auto& comp = entries_[static_cast<size_t>(cursor_)].compressedSnapshot;
+    const auto& comp = *entries_[static_cast<size_t>(cursor_)].compressedSnapshot;
     std::vector<uint8_t> raw;
     if (!io::decompressBytes(comp.data(), comp.size(), raw) ||
         !io::deserializeScene(raw.data(), raw.size(), scene)) {
@@ -121,11 +121,15 @@ std::string History::redoLabel() const {
     return canRedo() ? entries_[static_cast<size_t>(cursor_ + 1)].label : "";
 }
 
-bool History::matches(const std::vector<uint8_t>& scene) const {
+bool History::readCurrent(std::vector<uint8_t>& scene) const {
     if (cursor_ < 0 || cursor_ >= static_cast<int>(entries_.size())) return false;
-    const auto& compressed = entries_[cursor_].compressedSnapshot;
+    const auto& compressed = *entries_[cursor_].compressedSnapshot;
+    return io::decompressBytes(compressed.data(), compressed.size(), scene);
+}
+
+bool History::matches(const std::vector<uint8_t>& scene) const {
     std::vector<uint8_t> bytes;
-    return io::decompressBytes(compressed.data(), compressed.size(), bytes) && bytes == scene;
+    return readCurrent(bytes) && bytes == scene;
 }
 
 void History::synchronize(const std::vector<uint8_t>& scene) {
@@ -133,7 +137,7 @@ void History::synchronize(const std::vector<uint8_t>& scene) {
         entries_.push_back({"Opened", {}});
         cursor_ = 0;
     }
-    entries_[cursor_].compressedSnapshot = io::compressBytes(scene.data(), scene.size());
+    entries_[cursor_].compressedSnapshot = std::make_shared<const std::vector<uint8_t>>(io::compressBytes(scene.data(), scene.size()));
     enforceBudget();
 }
 
@@ -158,11 +162,11 @@ std::vector<uint8_t> History::encode() const {
     append(&cur, sizeof(cur));
     for (const auto& e : entries_) {
         uint32_t lLen = static_cast<uint32_t>(e.label.size());
-        uint32_t sLen = static_cast<uint32_t>(e.compressedSnapshot.size());
+        uint32_t sLen = static_cast<uint32_t>(e.compressedSnapshot->size());
         append(&lLen, sizeof(lLen));
         if (lLen > 0) append(e.label.data(), lLen);
         append(&sLen, sizeof(sLen));
-        if (sLen > 0) append(e.compressedSnapshot.data(), sLen);
+        if (sLen > 0) append(e.compressedSnapshot->data(), sLen);
     }
     uint32_t checksum = io::crc32(buf.data(), buf.size());
     append(&checksum, sizeof(checksum));
@@ -213,7 +217,7 @@ bool History::decode(const std::vector<uint8_t>& bytes) {
     if (count > 512) return false;
     if (count == 0) {
         detached_ = false;
-    entries_.clear();
+        entries_.clear();
         cursor_ = -1;
         return true;
     }
@@ -231,10 +235,10 @@ bool History::decode(const std::vector<uint8_t>& bytes) {
         std::vector<uint8_t> snap(sLen);
         if (sLen > 0 && !readBytes(snap.data(), sLen)) return false;
         if (isV2) {
-            e.compressedSnapshot = std::move(snap);
+            e.compressedSnapshot = std::make_shared<const std::vector<uint8_t>>(std::move(snap));
         } else {
             // Upgrade v1 uncompressed snapshot cleanly
-            e.compressedSnapshot = io::compressBytes(snap.data(), snap.size());
+            e.compressedSnapshot = std::make_shared<const std::vector<uint8_t>>(io::compressBytes(snap.data(), snap.size()));
         }
         loaded.push_back(std::move(e));
     }

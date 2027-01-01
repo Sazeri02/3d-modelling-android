@@ -405,7 +405,18 @@ data class SceneSummary(
     }
 }
 
+enum class MoveSnap(val code: Int, val label: String) {
+    Increment(0, "Increment"),
+    WorldGrid(1, "World grid"),
+    Vertex(2, "Vertex"),
+    Midpoint(3, "Midpoint"),
+    Edge(4, "Edge");
+
+    fun next() = entries[(ordinal + 1) % entries.size]
+}
+
 data class SnapSettings(
+    val moveSnap: MoveSnap = MoveSnap.Increment,
     val enabled: Boolean = true,
     val gridStep: Float = 0.25f,
     val angleStepDeg: Float = 15f

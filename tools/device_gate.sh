@@ -18,14 +18,19 @@ done
 node tools/validate_assets.cjs "$out"/template?.glb
 # Require a real Compose editor on both cold start and restart after process loss.
 for pass in cold reopened; do
+    # A slow startup can return a null accessibility root with exit code 0.
+    # Use a fresh dump per pass and require a new file from this process.
+    xml="/data/local/tmp/thumbmesh-$$-$pass.xml"
+    seen=false
     adb shell am start -S -W "$pkg/.MainActivity"
     for attempt in {1..25}; do
         sleep 2
-        adb shell uiautomator dump /data/local/tmp/thumbmesh.xml >/dev/null || continue
-        adb exec-out cat /data/local/tmp/thumbmesh.xml > "$out/$pass.xml"
-        if grep -q 'text="Select"' "$out/$pass.xml"; then break; fi
+        adb shell uiautomator dump "$xml" | grep -qi "dumped to" || continue
+        adb exec-out cat "$xml" > "$out/$pass.xml"
+        if grep -q 'text="Select"' "$out/$pass.xml"; then seen=true; break; fi
     done
-    grep -q 'text="Select"' "$out/$pass.xml"
+    if ! "$seen"; then echo "Editor not ready on $pass launch"; exit 1; fi
+    adb shell rm -f "$xml"
     adb exec-out screencap -p > "$out/$pass.png"
     adb shell input keyevent KEYCODE_HOME
 done

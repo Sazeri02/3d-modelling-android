@@ -14,4 +14,4 @@ cmake -S engine -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE="$profile" \
     -DTHUMBMESH_BUILD_TESTS=ON -DTHUMBMESH_SANITIZE="$san"
 cmake --build "$dir" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 ASAN_OPTIONS=quarantine_size_mb=32 ctest --test-dir "$dir" --output-on-failure
-node tools/validate_assets.cjs "$dir/seams.glb"
+node tools/validate_assets.cjs "$dir/seams.glb" "$dir/packed.glb"

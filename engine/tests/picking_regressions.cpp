@@ -45,6 +45,29 @@ int main() {
     REQUIRE(!pick(SelectMode::Face, {502,501}).hit);
     REQUIRE(pick(SelectMode::Object, {280,501}).hit);
 
+    Scene target;
+    target.activeObject()->position = {};
+    SnapConfig snap;
+    snap.snapGrid = false;
+    snap.snapMidpoint = false;
+    bool hit = false;
+    auto point = snapPosition(target, {.48f,.5f,.55f}, snap, 0, &hit);
+    REQUIRE(hit && (point - Vec3{.5f,.5f,.5f}).length() < 1e-5f);
+    snap.snapVertex = false;
+    snap.snapMidpoint = true;
+    point = snapPosition(target, {.04f,.5f,.51f}, snap, 0, &hit);
+    REQUIRE(hit && (point - Vec3{0,.5f,.5f}).length() < 1e-5f);
+    snap.snapMidpoint = false;
+    snap.snapEdge = true;
+    point = snapPosition(target, {.26f,.5f,.51f}, snap, 0, &hit);
+    REQUIRE(hit && (point - Vec3{.26f,.5f,.5f}).length() < 1e-5f);
+    snapPosition(target, {.26f,.5f,.51f}, snap, 1, &hit);
+    REQUIRE(!hit);
+    snap.snapEdge = false;
+    snap.snapGrid = true;
+    point = snapPosition(target, {.13f,.5f,-.14f}, snap, 0, &hit);
+    REQUIRE(hit && (point - Vec3{.25f,.5f,-.25f}).length() < 1e-5f);
+
     Scene grid;
     grid.activeObject()->position = {};
     grid.activeObject()->baseMesh = makePlane(2,256);

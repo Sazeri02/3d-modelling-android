@@ -1,31 +1,67 @@
-# ThumbMesh Studio — Pro Mobile 3D Modeling for Android
+# ThumbMesh Studio
 
-Phone-first, studio-grade hard-surface quad & n-gon polygon 3D modeling app for Android, engineered for **game assets, stylized props, and 3D printing** with thumb-friendly touch ergonomics.
+ThumbMesh is an Android polygon editor with a Kotlin and Compose interface, a C++20 mesh engine and an OpenGL ES 3 viewport. This branch is a release candidate under evaluation. The [audit tracker](docs/AUDIT_STATUS.md) records evidence and remaining work for all 91 findings. Follow the [release checklist](docs/RELEASE.md) before distributing a build.
 
-- **Stack**: Kotlin + Jetpack Compose + C++20 BMesh Geometry Engine (NDK) + Custom OpenGL ES 3.2 Studio Renderer
-- **Targets**: Android 8.0+ (`minSdk 26`, `targetSdk 35`), Portrait-first adaptive layout
-- **Formats**: glTF 2.0 (`.glb` & `.gltf`), Wavefront OBJ + MTL, Binary & ASCII STL, native CRC32-verified `.tmesh` v2 offline projects
+## Start a project
 
-## Key Capabilities
+Open a template or create a project in the gallery. Pick an object, vertex, edge or face in the lower toolbar. Drag to orbit, use two fingers to pan and zoom, and hold on a vertex or edge for the magnifier. A two-finger tap undoes an edit and a three-finger tap redoes it. Use the check mark to commit a modeling preview. Back cancels a preview before leaving the editor.
 
-- **C++20 Quad & N-Gon Geometry Kernel**: $O(1)$ topological adjacency cache, concave-safe ear-clipping triangulation, angle+area weighted smooth/auto-smooth normals, explicit sharp edges, Pixar OpenSubdiv-style Catmull-Clark edge creases, automatic UV projection (Box / Planar / Cylindrical / Spherical), and real-time mesh diagnostics & auto-repair (watertightness, manifoldness, Euler characteristic, area, volume).
-- **Professional Modeling Toolkit**: Interactive zero-drift modal operations with live drag & numeric scrub (`Extrude` Region/Individual/Normals, `Inset` Region/Individual + Depth, watertight multi-segment `Bevel` with profile shaping, orientation-safe multi-cut `Loop Cut`, `Poke`), plus `Bridge Loops`, `Fill Face`, `Dissolve Edges`, `Connect Vertices`, `Bisect Plane Cut`, `Triangulate`, `Tris → Quads`, `Taubin Smooth`, `Flatten`, `Spatial-Hash Weld`, `Symmetrize`, `Recalculate Normals Outside`, `Separate`, `Set Origin`, and `Freeze Transforms`.
-- **9 Non-Destructive Stackable Modifiers**: `Mirror` (X/Y/Z + Bisect), `Array` (3D offset, twist, scale), `Bevel`, `Boolean CSG` (balanced BSP Union / Subtract / Intersect with AABB pruning), `Catmull-Clark Subdivision`, `Solidify`, `Simple Deform` (Twist / Bend / Taper), `Wireframe Lattice`, and `Procedural Displace` — with Up/Down stack reordering and stack-ordered Apply.
-- **OpenGL ES 3.2 Studio Renderer**: Dirty-versioned per-object GPU VBO caching with demand rendering (`RENDERMODE_WHEN_DIRTY`), analytical anti-aliased infinite ground grid, ACES Filmic 3-point PBR + studio IBL + multi-MatCap (`Studio Clay`, `Sculpt Wax`, `Chrome`, `Normal Inspector`, `Wire`, `X-Ray`), interactive 3D Transform Gizmo, Orthographic/Perspective camera with animated presets, live-rotating 3D orientation HUD, and a real 2.6× GPU-magnified precision loupe.
-- **Crash-Safe Offline Persistence**: Atomic writes, CRC32 integrity verification, LZ77-compressed memory-budgeted 128-step Undo/Redo history persisted across restarts, debounced auto-save, and async SAF model import.
+Scroll the toolbar for framing, pivot controls and shortcuts. In the object inspector, enter position in metres, rotation in degrees and dimensionless scale. World dimensions show the evaluated bounding box. A transform with shear that cannot be expressed by the document's local translation, rotation and scale fields is refused. Apply live modifiers before freezing transforms or moving an origin. Check the result before deleting a Boolean operand.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full architecture, gesture state machine, render pipeline, and format specifications.
+Use **Move snap** in the scrolling toolbar to switch between increments, a fixed world grid and features of other visible objects. A vertex, midpoint or edge target must be reachable under the active axis constraint. The live readout identifies the acquired target. The Snap control toggles snapping. Precise numeric entry bypasses snapping.
 
-## Build & Test
+The viewport supports a keyboard, mouse wheel and finer stylus picking. With viewport focus, use the arrow keys to step through elements, F to frame the active object, Ctrl+A to select all, Ctrl+Z to undo, Ctrl+Shift+Z to redo and Esc to cancel. Activate the viewport with accessibility services to advance the selection.
 
-### Run standalone C++20 engine unit tests (including ASan/UBSan)
-```bash
-cmake -S engine -B build-engine -DTHUMBMESH_BUILD_TESTS=ON
-cmake --build build-engine -j
-ctest --test-dir build-engine --output-on-failure
+## Protect your work
+
+* Use an editable `.tmesh` backup for another device. In the gallery choose **Back up**, then select a destination. Restore imports a separate copy. Trash is private to this app. App removal can delete projects, previous saves and trash.
+* Autosave follows committed changes after a short delay. A live preview is excluded. Save before leaving or sharing important work. A process killed before a successful write can lose recent edits.
+* Current documents include history and a checksum. Retain original copies before upgrading. Earlier app versions cannot read the new format. Legacy stale history may be discarded when it does not match the saved scene. A failed open offers recovery from the previous local save when available.
+* A closed-edge result is a topology check. Volume is an estimate. Intersections, shell containment, print tolerances and wall thickness require independent verification.
+
+## Exchange
+
+Use **Append** and select the model and its sibling files together. Keep source assets. This editor targets static polygonal meshes.
+
+| Format | Behavior and limits |
+| --- | --- |
+| GLB / glTF | Import triangle meshes, strips and fans. Select external binary buffers alongside the JSON. GLB output contains evaluated geometry. Imported UV seams, authored normals, tangents and embedded base color data can survive a static round trip. The viewport shades material factors. It does not display image textures. |
+| OBJ | Select the OBJ and referenced MTL together. Share both output files. Materials and UVs are a subset of the full format. |
+| STL | Import and export assume millimetres. A 0.020 m cube spans 20 STL units. Verify the slicer's units. STL carries no editable stack or hierarchy. |
+
+There is no general preservation guarantee for rigs, animation, multiple UV sets, compressed meshes, material extensions, external image libraries, nested companion paths or arbitrary topology edits. Use another tool for UV unwrapping, packing and texture authoring.
+
+## Build
+
+Use JDK 17, Android SDK platform 36, Build Tools 35.0.0, NDK 27.2.12479018 and SDK CMake 3.22.1. Set `ANDROID_HOME` or configure the SDK in Android Studio. The wrapper selects Gradle 8.11.1. Devices need API 26+, OpenGL ES 3 and either arm64-v8a or x86_64.
+
+```sh
+./gradlew assembleDebug
+./gradlew installDebug
 ```
 
-### Build Android APK & run Kotlin unit tests
-```bash
-./gradlew testDebugUnitTest assembleDebug
+## Verify
+
+For a standalone engine build, use a C++20 compiler, CMake, Ninja and CTest.
+
+```sh
+cmake -S engine -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DTHUMBMESH_BUILD_TESTS=ON
+cmake --build build/native --parallel 2
+ctest --test-dir build/native --output-on-failure
 ```
+
+For the wider gates on Linux, use Python 3, Node, npm, adb and the Android tools above. Debug instrumentation on the host is opt-in. The Debug gate passes `-DTHUMBMESH_SANITIZE=ON` to enable ASan and UBSan with GCC or Clang.
+
+```sh
+npm install --prefix build/validator --no-save gltf-validator@2.0.0-dev.3.10
+export NODE_PATH="$PWD/build/validator/node_modules"
+bash tools/host_gate.sh Release
+bash tools/host_gate.sh Debug
+bash tools/android_gate.sh
+# Select a disposable test device. The script starts and stops the app.
+ANDROID_SERIAL=emulator-5554 bash tools/device_gate.sh
+# This separate loader check requires a 16 KB device.
+ANDROID_SERIAL=emulator-5564 bash tools/check_loader.sh
+```
+
+The [architecture notes](docs/ARCHITECTURE.md) cover data ownership and limits. See [third-party notices](app/src/main/assets/licenses/THIRD_PARTY.txt), [runtime dependency hashes](docs/release-dependencies.tsv) and the [vendored Manifold source record](engine/third_party/manifold/README.md). Distribution rights for the application itself require a separate owner decision.

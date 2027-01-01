@@ -40,6 +40,15 @@ static void durableProjects() {
     history.push(s, "Start");
     s.addPrimitive(PrimitiveType::Cube, "Two");
     history.push(s, "Two");
+    auto retained = history;
+    auto original = io::serializeScene(s);
+    s.name = "Changed while saving";
+    history.synchronize(io::serializeScene(s));
+    std::vector<uint8_t> retainedBytes;
+    REQUIRE(retained.readCurrent(retainedBytes) && retainedBytes == original);
+    REQUIRE(!history.matches(original));
+    history = retained;
+    s.name = "Untitled Project";
     REQUIRE(history.saveToFile("project.tmesh.hist"));
     s.addPrimitive(PrimitiveType::Cube, "Three");
     REQUIRE(io::saveProject(s, "project.tmesh"));

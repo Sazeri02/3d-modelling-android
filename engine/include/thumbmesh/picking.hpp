@@ -32,7 +32,13 @@ struct PickResult {
     Vec3 worldHit{};
 };
 
+enum class MoveSnap : uint8_t {
+    Increment = 0, WorldGrid = 1, Vertex = 2, Midpoint = 3, Edge = 4
+};
+
 struct SnapConfig {
+    MoveSnap moveSnap = MoveSnap::Increment;
+    bool snapEdge = false;
     bool enabled = true;
     bool snapGrid = true;
     bool snapVertex = true;

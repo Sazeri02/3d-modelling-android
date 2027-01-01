@@ -16,14 +16,14 @@ uint32_t crc32(const uint8_t* data, size_t size);
 std::vector<uint8_t> compressBytes(const uint8_t* data, size_t size);
 bool decompressBytes(const uint8_t* data, size_t size, std::vector<uint8_t>& out, size_t maxOutBytes = maxSceneBytes);
 
-// Atomic file write helper (writes .tmp, flushes, renames atomically).
+// Atomic file write helper (unique sibling, file sync, rename and directory sync on POSIX).
 bool writeFileAtomic(const std::string& path, const void* data, size_t size);
 
-// Native .tmesh binary serialization (v2 explicit little-endian + CRC32; reads v1 & v2).
+// Native .tmesh binary serialization (v4 little-endian + CRC32, also reads v1 and v2).
 std::vector<uint8_t> serializeScene(const Scene& scene);
 bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene);
 bool saveProject(const Scene& scene, const std::string& path);
-// The application stores a v2 scene and a checked history in one atomic v3 file.
+// The application stores a v4 scene and a checked history in one atomic v3 file.
 bool saveDocument(const std::vector<uint8_t>& scene, History history, const std::string& path);
 bool loadProject(const std::string& path, Scene& outScene, History* history = nullptr,
                  bool* historyDiscarded = nullptr);

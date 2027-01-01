@@ -1,61 +1,30 @@
-# ThumbMesh Studio v2.0 — Architecture & Engineering Blueprint
+# Editor architecture
 
-Phone-first hard-surface quad & n-gon 3D modeling studio for Android, built natively with **Kotlin + Jetpack Compose + C++20 (NDK) + OpenGL ES 3.2**.
+## State and execution
 
----
+`MainActivity` owns the current file identity, launches document pickers and moves between the editor and gallery. The file name is a UUID for new projects. The user-visible title is a UTF-8 document field. A gallery item is metadata, not evidence that the body can be opened.
 
-## 1. Architecture Overview
+`ProjectRepository` serializes changes to the current document, trash, backup and import. An owner token and file name guard against callbacks from a previous activity or project. A picker result is bound to the file from which it was launched. Directory scans and storage operations run on an IO dispatcher. Scene summaries are read on a background dispatcher. Older summary requests are canceled on transitions.
 
-| Layer | Responsibility | Key Implementation Details |
-|---|---|---|
-| **Geometry Kernel (`engine/`)** | Pure C++20 BMesh-inspired polygon kernel, decoupled from Android | $O(1)$ hash-indexed adjacency (`edgeMapCache_`, `vertexEdgesCache_`, `vertexFacesCache_`), concave-safe quad/n-gon triangulation, area+angle weighted normals, auto-smooth split-normal builder, UVs, edge creases, sharp edges, `MeshDiagnostics`, and `repair()` |
-| **Modeling Operations (`ops.hpp/.cpp`)** | Full hard-surface & topology editing toolkit | Watertight multi-segment `bevelEdges`/`bevelFaces`/`bevelVertices`, orientation-consistent multi-cut `loopCut`, Region & Individual `insetFaces`, `extrudeFaces` (Region/Individual/AlongNormals), crease-weighted `subdivideCatmullClark`, `bridgeSelectedEdges` (multi-edge loops), `fillSelection`, `dissolveEdges`, `connectVertices`, `bisectMesh`, `quadrangulateSelection` (Tris→Quads), Taubin `smoothSelection`, `flattenSelection`, spatial-hash `weldAllByDistance`, `recalculateNormalsOutside` |
-| **Modifiers & Scene (`modifiers.hpp`, `scene.hpp`)** | Non-destructive stack, scene graph & zero-drift sessions | 9 modifiers (`Mirror` w/ Bisect, `Array`, `Bevel`, balanced BSP `Boolean CSG` w/ AABB early-out, `Subdivision`, `Solidify`, `Deform` Twist/Bend/Taper, `Wireframe`, `Displace`); cycle-safe parenting, circular Boolean guard, modifier reordering, ordered stack Apply, `separateSelectedFaces`, `setOrigin`, `applyTransforms`, and zero-drift `InteractiveSession` modal snapshots |
-| **Persistence & I/O (`history.hpp`, `io.hpp`)** | Crash-safe offline storage & industry 3D formats | Portable explicit little-endian `.tmesh` v2 + IEEE CRC32 (backward-compatible with v1), atomic `.tmp`→rename saves, LZ77-compressed memory-budgeted 128-step `History` (`THS2`), spec-compliant `.glb`/`.gltf` (indexed split normals, UVs, full `nodes` parent-child hierarchy & `byteStride`), crash-safe OBJ + MTL + UVs, Binary & ASCII STL, magic-byte auto-detect importer |
-| **OpenGL ES 3.2 Renderer (`app/src/main/cpp/`)** | High-FPS cached studio rendering | Per-object versioned GPU VBO caching (zero per-frame triangulation/upload when static), `RENDERMODE_WHEN_DIRTY` demand rendering, analytical `fwidth` infinite ground grid with depth write, ACES Filmic 3-point PBR + analytical IBL + multi-MatCap shaders, modifier-aware face selection highlight (`sourceFaceId`), 3D Transform Gizmo, Orthographic/Perspective camera with smooth animations, and real 2.6× GPU scissor-pass Magnifier Loupe |
-| **Android Studio UI (`app/src/main/java/`)** | Thumb-first mobile UX | Anti-jump multi-touch `GestureController` (1-finger orbit/transform/box-select/modal-drag, 2-finger pan/zoom, 2/3-finger undo/redo, double-tap edge loop, long-press radial menu/loupe), live-rotating 3D orientation HUD, interactive modal op pill, Pro Mesh Tools drawer, Outliner + Transform/Diagnostics Inspector, full RGB PBR Material Editor, async SAF import, debounced auto-save |
+`ViewportView` routes gestures and editor operations to a GLSurfaceView thread. Continuous absolute previews may replace an earlier queued preview. A commit or cancel ends the batch. Playback, drawing and JNI calls still share one native scene mutex. A separate writer mutex serializes file generation. After a normal edit, a save retains immutable history entries under the scene lock and decompresses the committed checkpoint after releasing it. A new capture under lock is used after undo, redo or rename, and when history cannot retain the current state. Preflight, encoding and disk work happen outside the scene lock. Snapshot construction, imports and exports can still stall rendering on large assets. This is a single-document editor.
 
----
+`NativeEngine.kt` and `native_bridge.cpp` form the JNI boundary. A versioned, escaped text summary carries document, object, selection, diagnostics, stack and material fields. `tools/verify_contract.py` compares method signatures and explicit shared enum values. Add tests for both ends when changing a field. The script does not prove that two similarly typed fields have the same meaning.
 
-## 2. Touch UX & Gesture State Machine
+## Modeling and viewport
 
-```mermaid
-stateDiagram-v2
-    [*] --> Idle
-    Idle --> Orbiting: 1-finger drag (Select tool)
-    Idle --> BoxSelecting: 1-finger drag (Box Select tool)
-    Idle --> Transforming: 1-finger drag (Move / Rotate / Scale or Gizmo handle)
-    Idle --> ModalScrubbing: 1-finger drag (Active Extrude / Inset / Bevel / LoopCut modal)
-    Idle --> CameraTwoFinger: 2+ finger pinch/pan (pointer-up jump protected)
-    Idle --> RadialMenu: Long-press in Object / Face mode
-    Idle --> MagnifierLoupe: Long-press in Vertex / Edge mode (2.6x GPU loupe)
-    Idle --> UndoRedo: 2-finger tap (Undo) / 3-finger tap (Redo)
-    Transforming --> Idle: Release (commit atomic history step)
-    BoxSelecting --> Idle: Release (marquee select Replace/+Add/-Sub)
-    ModalScrubbing --> Idle: Confirm ✓ (commit) or Cancel ✕ (revert snapshot)
-```
+* `SceneObject` stores a local translation, Euler rotation and scale, a parent identifier, an editable mesh and an ordered modifier list. Parent transforms and Boolean operands participate in invalidation. Evaluated geometry, picking indices and renderer buffers are derived state.
+* Local mesh data keeps polygon vertex indices, optional per-corner UVs, normals and tangents, material assignments, edge sharpness and crease weights. Rendering splits vertices as needed. Generated topology can require new mappings. Preserve the source before remeshing.
+* A modal operation starts from a base snapshot. Commit accepts a valid preview and checkpoints it. Cancel restores the baseline. Saving during a session serializes the committed state. Keyboard undo and competing edits are restricted during previews.
+* The serial Manifold core handles solid Boolean operations. Edge direction, boundary counts, vertex fans and triangle degeneracy contribute to mesh diagnostics. A closed topology can still overlap itself. Diagnosis is not a print certification. A modeling operation may reject a region, bevel or cut where it cannot preserve its postconditions.
+* The working-set estimate uses projected triangle counts and the device memory class. A failed stage leaves a warning and blocks affected exports. This per-stage estimate does not bound the aggregate live scene, texture, history, allocator and GPU memory use.
+* Demand rendering uses object-local vertex buffers and model matrices. Some display and selection transitions still rebuild data. Picking uses cached object-space triangle hierarchies, tests against evaluated surfaces and keeps element selection in the requested domain. X-ray and wireframe allow occluded selection. Object selection has one active object.
 
----
+## Storage and recovery
 
-## 3. OpenGL ES 3.2 Render Pipeline
+A version 3 TMSH container holds the byte length and contents of a scene snapshot, an encoded history and a CRC32 for accidental corruption. Current scene snapshots use version 4. Readers retain legacy snapshot support. Old sidecar history is reused only if it matches the loaded document. The reader validates a candidate before replacing the active scene. Keep the older application and an original backup available during migration.
 
-1. **Per-Object GPU Cache Sync**: Rebuilds a single object's local-space surface VBO & topology wire VBO only when its `evalVersion`, `geometryVersion`, selection, shading, or material hash changes.
-2. **Studio Radial Backdrop Pass**: Full-screen vignette + subtle horizon cue.
-3. **Opaque / Translucent Surface Pass**: Split smooth/auto-smooth normals with ACES Filmic 3-point PBR + studio IBL, or Studio Clay / Red Sculpt Wax / Brushed Chrome / Wireframe / X-Ray / Normal Map Inspector; modifier-aware face selection tint via `sourceFaceId`.
-4. **Infinite Analytical Ground Grid Pass**: Unprojected $y = 0$ world plane shader using `fwidth` screen-space derivatives (`0.25m`, `1m`, `4m`), crisp colored X/Z axes, distance/grazing fade, and exact `gl_FragDepth` writing.
-5. **Symmetry Planes & Topology Overlay Pass**: Mirror X/Y/Z frames, cached quad/n-gon wireframes highlighting sharp edges (cyan) and Sub-D creases (magenta), base-mesh edit highlights, and 3D Cursor.
-6. **3D Transform Gizmo & Axis Guide Pass**: Camera-distance-scaled Move arrows + XY/XZ/YZ planar handles, Rotate 3-axis rings + outer trackball ring, or Scale stems with live active-handle gold highlight.
-7. **2.6× Magnifier Loupe Sub-Viewport Pass (on demand)**: Re-renders the scene with an aspect-corrected zoomed sub-frustum inside a `glViewport`/`glScissor` box directly aligned with the floating viewfinder reticle.
+The engine preflights serialized snapshots with its reader. The scene ceiling is 256 MiB and the container ceiling is 290 MiB. History retention is limited to 128 entries and 32 MiB of compressed snapshots and labels. A single oversized state can prevent undo. These are serialization limits. Peak process memory can be substantially higher.
 
----
+On Android and POSIX hosts, replacement uses a unique sibling temporary file, a full write loop, file sync, rename and directory sync. A failed final sync can return failure after rename. Repository saves keep a previous private generation. Recovery and portable restore create separate projects. A document provider or a share target has independent durability behavior. OBJ and MTL are separate output files. Export requires both writes, without a cross-file atomicity guarantee.
 
-## 4. Binary Project Format (`.tmesh` v2)
-
-| Section | Encoding | Notes |
-|---|---|---|
-| Header | `"TMSH"` + `uint32(2)` | Explicit little-endian; v1 reader retained for backward compatibility |
-| Scene Metadata | Strings, IDs, enums, `cursor3D` | Active object, select/pivot/orientation modes |
-| Materials | Count + explicit fields | ID, name, `baseColor[4]`, `metallic`, `roughness`, `emissive[3]` |
-| Objects | Count + explicit fields | Hierarchy (`parentId`), TRS, flags, `autoSmoothAngleDeg`, vertices (`pos`, `uv`, `selected`), faces (`verts`, `mat`, `selected|smooth`), `selectedEdges`, `sharpEdges`, `edgeCreases`, and all 9 modifiers serialized field-by-field |
-| Integrity Trailer | `uint32` IEEE CRC32 | Validated before accepting any loaded buffer; atomic `.tmp` write prevents partial saves |
-| History Sidecar | `.tmesh.hist` (`"THS2"`) | LZ77-compressed snapshots + CRC32 trailer + cursor bounds check |
+See [release checks](RELEASE.md) and [audit dispositions](AUDIT_STATUS.md).

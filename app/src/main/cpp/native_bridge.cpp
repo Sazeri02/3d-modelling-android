@@ -27,13 +27,14 @@ History g_history(128, 32 * 1024 * 1024);
 gl::Renderer g_renderer;
 SnapConfig g_snapConfig;
 uint64_t g_revision = 0;
+uint64_t g_checkpointRevision = 0;
 bool g_historyDiscarded = false;
 std::mutex g_fileMutex;
 
 void checkpoint(const std::string& label) {
     if (g_scene.session.active) return;
     g_history.push(g_scene, label);
-    ++g_revision;
+    g_checkpointRevision = ++g_revision;
 }
 
 std::string jstrToStd(JNIEnv* env, jstring s) {
@@ -290,6 +291,12 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetSnapConfig(JNIEnv*, jobject
 }
 
 JNIEXPORT void JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetMoveSnap(JNIEnv*, jobject, jint mode) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    g_snapConfig.moveSnap = static_cast<MoveSnap>(std::clamp<int>(mode, 0, 4));
+}
+
+JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetPivotMode(JNIEnv*, jobject, jint mode) {
     std::lock_guard<std::mutex> lk(g_mutex);
     if (g_scene.session.active || mode < 0 || mode > 3 || int(g_scene.pivotMode) == mode) return;
@@ -477,7 +484,9 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeBoxSelect(
     uint32_t cnt = pickBoxSelection(
         g_scene, {x0, y0}, {x1, y1},
         static_cast<float>(g_renderer.width()), static_cast<float>(g_renderer.height()),
-        g_renderer.viewProj(), g_scene.selectMode, act, true
+        g_renderer.viewProj(), g_scene.selectMode, act,
+        g_renderer.shadingMode == gl::ShadingMode::XRay ||
+            g_renderer.shadingMode == gl::ShadingMode::Wireframe
     );
     return static_cast<jint>(cnt);
 }
@@ -636,8 +645,34 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUpdateScreenTransform(
             }
         }
     }
+    bool incremental = g_snapConfig.enabled;
+    const char* targetLabel = "";
+    if (incremental && edit.opType == ModalOpType::Move && g_snapConfig.moveSnap != MoveSnap::Increment) {
+        incremental = false;
+        auto config = g_snapConfig;
+        config.snapGrid = config.moveSnap == MoveSnap::WorldGrid;
+        config.snapVertex = config.moveSnap == MoveSnap::Vertex;
+        config.snapMidpoint = config.moveSnap == MoveSnap::Midpoint;
+        config.snapEdge = config.moveSnap == MoveSnap::Edge;
+        config.vertexSnapRadius = std::max(1e-6f, 18.f * wpp);
+        auto constrain = [&](Vec3 v) {
+            const Vec3 local = ops::applyAxisLock({v.dot(edit.basisX), v.dot(edit.basisY), v.dot(edit.basisZ)}, edit.axisLock);
+            return edit.basisX * local.x + edit.basisY * local.y + edit.basisZ * local.z;
+        };
+        bool snapped = false;
+        const Vec3 candidate = pivot + constrain(worldDelta);
+        const Vec3 target = snapPosition(g_scene, candidate, config, edit.targetObjectId, &snapped);
+        // Respect the active constraint. Never claim a feature hit if the
+        // constrained pivot cannot actually reach that feature.
+        const Vec3 delta = constrain(target - pivot);
+        if (config.snapGrid || (snapped && (pivot + delta - target).length() < 1e-4f)) {
+            worldDelta = delta;
+            targetLabel = config.snapGrid ? " grid" : config.snapVertex ? " vertex" :
+                          config.snapMidpoint ? " midpoint" : " edge";
+        }
+    }
     if (!g_scene.updateTransformSession(worldDelta, degrees, std::max(.05f,1.f+pixels*.005f),
-                                        g_snapConfig.enabled, g_snapConfig.gridStep, g_snapConfig.angleStepDeg))
+                                        incremental, g_snapConfig.gridStep, g_snapConfig.angleStepDeg))
         return env->NewStringUTF("Unsupported transform");
 
     char buf[64]{};
@@ -646,7 +681,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUpdateScreenTransform(
     } else if (g_scene.session.opType == ModalOpType::Scale) {
         std::snprintf(buf, sizeof(buf), "%.2f×", g_scene.session.primaryValue);
     } else {
-        std::snprintf(buf, sizeof(buf), "%.2f m", g_scene.session.primaryValue);
+        std::snprintf(buf, sizeof(buf), "%.4g m%s", g_scene.session.primaryValue, targetLabel);
     }
     return env->NewStringUTF(buf);
 }
@@ -1530,11 +1565,17 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSaveProject(JNIEnv* env, jobje
     const std::string p = jstrToStd(env, path);
     History history;
     std::vector<uint8_t> committed;
+    bool reuse = false;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
-        committed = io::serializeScene(g_scene);
         history = g_history;
+        // A preview never advances the committed revision. For ordinary edits,
+        // retain immutable history references and expand them after unlocking.
+        // Title changes, undo/redo and oversized snapshots need a fresh capture.
+        reuse = g_revision == g_checkpointRevision && history.cursor() >= 0;
+        if (!reuse) committed = io::serializeScene(g_scene);
     }
+    if (reuse && !history.readCurrent(committed)) return JNI_FALSE;
     return io::saveDocument(committed, std::move(history), p) ? JNI_TRUE : JNI_FALSE;
 }
 

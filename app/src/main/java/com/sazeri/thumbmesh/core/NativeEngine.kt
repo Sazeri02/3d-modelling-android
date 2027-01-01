@@ -27,6 +27,7 @@ object NativeEngine {
     external fun nativeSetViewportFlags(grid: Boolean, wire: Boolean, backfaces: Boolean)
     external fun nativeSetAxisGuide(axis: Int)
     external fun nativeSetActiveTool(tool: Int)
+    external fun nativeSetMoveSnap(mode: Int)
     external fun nativeSetSnapConfig(enabled: Boolean, gridStep: Float, angleStep: Float)
     external fun nativeSetPivotPoint(x: Float, y: Float, z: Float): Boolean
     external fun nativeSetPivotMode(mode: Int)
