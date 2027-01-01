@@ -12,6 +12,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.sazeri.thumbmesh.core.NativeEngine
+import com.sazeri.thumbmesh.core.SelectMode
 import com.sazeri.thumbmesh.core.ToolMode
 import com.sazeri.thumbmesh.gl.ViewportView
 import java.util.Locale
@@ -252,6 +253,93 @@ class AccessibilityTest {
             assertTrue("Primary mouse still edits", NativeEngine.nativeDocumentRevision() > before.revision)
             assertTrue(NativeEngine.nativeUndo())
             assertEquals(before.totalTriangles, NativeEngine.getSummary().totalTriangles)
+        }
+    }
+
+    @Test fun keyboardAndAccessibilityExtendMeshSelection() {
+        withViewport { activity, view ->
+            fun flush() {
+                val done = CountDownLatch(1)
+                view.queueEvent { view.post { done.countDown() } }
+                assertTrue(done.await(45, TimeUnit.SECONDS))
+            }
+            fun key(code: Int, meta: Int) {
+                activity.onActivity {
+                    val now = SystemClock.uptimeMillis()
+                    view.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta))
+                    view.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, meta))
+                }
+                flush()
+            }
+            fun action(id: Int, label: Int) {
+                activity.onActivity { owner ->
+                    val node = view.createAccessibilityNodeInfo()
+                    assertTrue(node.actionList.any { it.id == id && it.label == owner.getString(label) })
+                    assertTrue(view.performAccessibilityAction(id, null))
+                }
+                flush()
+            }
+            fun count(n: Int) {
+                assertEquals(n, NativeEngine.getSummary().selectedCount)
+                activity.onActivity { owner ->
+                    assertTrue(view.contentDescription.contains(owner.getString(R.string.selected_count, n)))
+                }
+            }
+            val originalMode = view.selectMode
+            try {
+                view.queueEvent {
+                    NativeEngine.nativeSetSelectMode(SelectMode.Face.code)
+                    NativeEngine.nativeClearSelection()
+                }
+                flush()
+                activity.onActivity { view.selectMode = SelectMode.Face }
+                key(KeyEvent.KEYCODE_DPAD_RIGHT, 0)
+                val before = NativeEngine.getSummary()
+                assertEquals(1, before.selectedCount)
+                key(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.META_SHIFT_ON)
+                assertEquals("Shift+Right should retain the first face", 2, NativeEngine.getSummary().selectedCount)
+                count(2)
+                action(R.id.add_previous_element_action, R.string.add_previous_element)
+                count(3)
+                action(R.id.add_next_element_action, R.string.add_next_element)
+                count(4)
+                key(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.META_SHIFT_LEFT_ON or KeyEvent.META_SHIFT_ON)
+                count(5)
+                key(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+                assertEquals(5, NativeEngine.getSummary().selectedCount)
+                key(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.META_SHIFT_ON)
+                count(6)
+                action(R.id.add_next_element_action, R.string.add_next_element)
+                count(6)
+                assertEquals(before.revision, NativeEngine.nativeDocumentRevision())
+                assertEquals(before.canUndo, NativeEngine.getSummary().canUndo)
+                key(KeyEvent.KEYCODE_DPAD_LEFT, 0)
+                assertEquals(1, NativeEngine.getSummary().selectedCount)
+                activity.onActivity {
+                    fun unavailable() {
+                        val node = view.createAccessibilityNodeInfo()
+                        for (id in listOf(R.id.add_next_element_action, R.id.add_previous_element_action)) {
+                            assertFalse(node.actionList.any { it.id == id })
+                            assertFalse(view.performAccessibilityAction(id, null))
+                        }
+                    }
+                    try {
+                        view.modalOpActive = true
+                        unavailable()
+                        view.modalOpActive = false
+                        view.selectMode = SelectMode.Object
+                        unavailable()
+                    } finally {
+                        view.modalOpActive = false
+                    }
+                }
+            } finally {
+                activity.onActivity {
+                    view.selectMode = originalMode
+                    view.runOnGLAndRender { NativeEngine.nativeSetSelectMode(originalMode.code) }
+                }
+                flush()
+            }
         }
     }
 

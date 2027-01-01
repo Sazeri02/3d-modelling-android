@@ -382,13 +382,13 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetSelectMode(JNIEnv*, jobject
     }
 }
 
-// Equivalent single-element selection for switch access and hardware keyboards.
-JNIEXPORT jint JNICALL
-Java_com_sazeri_thumbmesh_core_NativeEngine_nativeStepSelection(JNIEnv*, jobject, jint delta) {
-    std::lock_guard<std::mutex> lk(g_mutex);
-    if (g_scene.session.active) return -1;
+// Caller holds g_mutex. Extension follows element numbering, skipping
+// selected entries, with a single wrap. It never creates a history entry.
+static int stepSelection(int delta, bool extend, jint& selectedCount) {
+    if ((delta != 1 && delta != -1) || g_scene.session.active) return -1;
     auto* obj = g_scene.activeObject();
     if (g_scene.selectMode==SelectMode::Object) {
+        if (extend) return -1;
         std::vector<uint32_t> ids;
         for (const auto& o : g_scene.objects) if (o.visible && !o.locked) ids.push_back(o.id);
         if (ids.empty()) return -1;
@@ -402,15 +402,23 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeStepSelection(JNIEnv*, jobject
     bool vertices = g_scene.selectMode==SelectMode::Vertex, edges = g_scene.selectMode==SelectMode::Edge;
     int count = vertices ? mesh.vertices.size() : edges ? mesh.edges().size() : mesh.faces.size();
     if (!count) return -1;
-    int next = 0;
-    for (int i=0; i<count; ++i) {
-        if (vertices ? mesh.vertices[i].selected : edges ?
-            mesh.isEdgeSelected(mesh.edges()[i].v0,mesh.edges()[i].v1) : mesh.faces[i].selected) {
-            next = (i+count+delta)%count;
-            break;
-        }
-    }
-    mesh.clearSelection();
+    auto selected = [&](int i) {
+        if (vertices) return mesh.vertices[i].selected;
+        if (!edges) return mesh.faces[i].selected;
+        const auto& e = mesh.edges()[i];
+        return mesh.isEdgeSelected(e.v0, e.v1);
+    };
+    int first = 0;
+    while (first < count && !selected(first)) ++first;
+    int next = first == count ? (extend && delta < 0 ? count-1 : 0) : (first+count+delta)%count;
+    if (extend) {
+        selectedCount = vertices ? mesh.selectedVertexCount() : edges ?
+            mesh.selectedEdgeCount() : mesh.selectedFaceCount();
+        if (selectedCount == count) return -1;
+        for (int i=0; i<count && selected(next); ++i) next = (next+count+delta)%count;
+        if (selected(next)) return -1;
+        ++selectedCount;
+    } else mesh.clearSelection();
     if (vertices) mesh.vertices[next].selected=true;
     else if (edges) {
         auto edge = mesh.edges()[next];
@@ -418,6 +426,24 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeStepSelection(JNIEnv*, jobject
     } else mesh.faces[next].selected=true;
     mesh.markGeometryDirty();
     return next;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeStepSelection(JNIEnv*, jobject, jint delta) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    jint ignored = 0;
+    return stepSelection(delta, false, ignored);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeExtendSelection(JNIEnv* env, jobject, jint delta, jint mode) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    jint fields[] = {-1, 0};
+    if (mode == static_cast<int>(g_scene.selectMode))
+        fields[0] = stepSelection(delta, true, fields[1]);
+    auto result = env->NewIntArray(2);
+    if (result) env->SetIntArrayRegion(result, 0, 2, fields);
+    return result;
 }
 
 JNIEXPORT jboolean JNICALL

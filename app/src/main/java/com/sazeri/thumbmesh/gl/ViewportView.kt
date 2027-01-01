@@ -145,19 +145,20 @@ class ViewportView(
         onLoupeChanged(show, centerX, centerY)
     }
 
-    // Only a successful single-element step identifies the current element. Clear,
+    // Only a successful step identifies the last selected element. Clear,
     // box selection, undo and mesh edits can replace it without changing modes.
-    private fun publishSceneChange(index: Int = -1) {
+    private fun publishSceneChange(index: Int = -1, count: Int = 0) {
         if (!modalOpActive) {
             val viewport = context.getString(R.string.viewport)
-            val label = if (index < 0) viewport else {
+            val total = if (count > 0) context.getString(R.string.selected_count, count) + ". " else ""
+            val label = if (index < 0) total + viewport else {
                 val kind = context.getString(when (selectMode) {
                     SelectMode.Object -> R.string.element_object
                     SelectMode.Vertex -> R.string.element_vertex
                     SelectMode.Edge -> R.string.element_edge
                     SelectMode.Face -> R.string.element_face
                 })
-                context.getString(R.string.element_index, kind, index + 1) + ". " + viewport
+                context.getString(R.string.element_index, kind, index + 1) + ". " + total + viewport
             }
             if (contentDescription != label) contentDescription = label
         }
@@ -171,6 +172,19 @@ class ViewportView(
             val index = NativeEngine.nativeStepSelection(delta)
             post { publishSceneChange(if (mode == selectMode) index else -1) }
         }
+    }
+
+    private fun extendSelection(delta: Int): Boolean {
+        val mode = selectMode
+        if (modalOpActive || mode == SelectMode.Object) return false
+        runOnGLAndRender(refreshSummary = false) {
+            val (index, count) = NativeEngine.nativeExtendSelection(delta, mode.code)
+            post {
+                if (mode == selectMode) publishSceneChange(index, count)
+                else publishSceneChange()
+            }
+        }
+        return true
     }
 
     private var tap: GestureController.Output.PickTap? = null
@@ -193,6 +207,10 @@ class ViewportView(
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.cancel_preview_action, context.getString(R.string.cancel)))
             return
         }
+        if (selectMode != SelectMode.Object) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.add_next_element_action, context.getString(R.string.add_next_element)))
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.add_previous_element_action, context.getString(R.string.add_previous_element)))
+        }
         info.isScrollable = true
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.next_element_action, context.getString(R.string.next_element)))
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.previous_element_action, context.getString(R.string.previous_element)))
@@ -208,6 +226,8 @@ class ViewportView(
                 true
             }
             AccessibilityNodeInfo.ACTION_CLICK -> !modalOpActive && performClick()
+            R.id.add_next_element_action -> extendSelection(1)
+            R.id.add_previous_element_action -> extendSelection(-1)
             R.id.next_element_action, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> {
                 if (modalOpActive) return false
                 step(1)
@@ -241,6 +261,10 @@ class ViewportView(
                 mouseDrag = MouseDrag.Ignore
             keyCode == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers() -> cancelViewportGesture()
             modalOpActive -> return super.onKeyDown(keyCode, event)
+            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && event.hasModifiers(KeyEvent.META_SHIFT_ON) &&
+                selectMode != SelectMode.Object -> extendSelection(1)
+            keyCode == KeyEvent.KEYCODE_DPAD_LEFT && event.hasModifiers(KeyEvent.META_SHIFT_ON) &&
+                selectMode != SelectMode.Object -> extendSelection(-1)
             keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && event.hasNoModifiers() -> performClick()
             keyCode == KeyEvent.KEYCODE_DPAD_LEFT && event.hasNoModifiers() -> step(-1)
             keyCode == KeyEvent.KEYCODE_Z && event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) ->

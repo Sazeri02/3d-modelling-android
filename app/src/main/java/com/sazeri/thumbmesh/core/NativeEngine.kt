@@ -41,6 +41,8 @@ object NativeEngine {
     external fun nativeBoxSelect(x0: Float, y0: Float, x1: Float, y1: Float, selectAction: Int): Int
     external fun nativeSelectLoopAt(xPx: Float, yPx: Float, ring: Boolean): Boolean
     external fun nativeStepSelection(delta: Int): Int
+    // Added zero-based element (-1 on no change) and new selection count.
+    external fun nativeExtendSelection(delta: Int, mode: Int): IntArray
     external fun nativeSelectAll()
     external fun nativeClearSelection()
     external fun nativeInvertSelection()

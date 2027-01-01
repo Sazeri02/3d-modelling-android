@@ -13,6 +13,8 @@
     <string name="value">Value</string>
     <string name="invalid_value">Enter a valid value</string>
     <string name="next_element">Select next element</string>
+    <string name="add_next_element">Add next element to selection</string>
+    <string name="add_previous_element">Add previous element to selection</string>
     <string name="previous_element">Select previous element</string>
     <string name="element_object">Object</string>
     <string name="element_vertex">Vertex</string>
@@ -105,7 +107,7 @@
     <string name="landscape">Displaced landscape</string>
     <string name="project_details">%1$s · %2$d KB</string>
     <string name="viewport_shortcuts">Viewport shortcuts</string>
-    <string name="shortcut_keys">Left / Right    Previous / next element\nF    Frame active\nCtrl+A    Select all\nCtrl+Z    Undo\nCtrl+Shift+Z    Redo\nEsc    Cancel\nMiddle drag    Orbit\nShift + middle drag    Pan\nMouse wheel    Zoom\nPen    Fine selection</string>
+    <string name="shortcut_keys">Left / Right    Previous / next element\nShift + Left / Right    Extend mesh selection\nF    Frame active\nCtrl+A    Select all\nCtrl+Z    Undo\nCtrl+Shift+Z    Redo\nEsc    Cancel\nMiddle drag    Orbit\nShift + middle drag    Pan\nMouse wheel    Zoom\nPen    Fine selection</string>
     <string name="close">Close</string>
     <string name="modifier">Modifier</string>
     <string name="modifier_title">%1$s Modifier</string>

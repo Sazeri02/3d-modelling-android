@@ -22,6 +22,43 @@ class DocumentTest {
 
     @org.junit.After fun cleanup() { root.deleteRecursively() }
 
+    @Test fun extendingSelectionWrapsWithoutReplacingOrEditing() {
+        N.nativeNewTemplate(0, "Selection")
+        val revision = N.nativeDocumentRevision()
+        val undo = N.getSummary().canUndo
+        for ((mode, size) in listOf(SelectMode.Vertex to 8, SelectMode.Edge to 12, SelectMode.Face to 6)) {
+            N.nativeSetSelectMode(mode.code)
+            for (delta in listOf(-1, 1)) {
+                N.nativeClearSelection()
+                for (i in 0 until size) {
+                    val index = if (delta == 1) i else size - 1 - i
+                    assertArrayEquals(intArrayOf(index, i + 1), N.nativeExtendSelection(delta, mode.code))
+                    assertEquals(i + 1, N.getSummary().selectedCount)
+                }
+                assertArrayEquals(intArrayOf(-1, size), N.nativeExtendSelection(delta, mode.code))
+                assertEquals(size, N.getSummary().selectedCount)
+                assertEquals(1, N.nativeStepSelection(1))
+                assertEquals(1, N.getSummary().selectedCount)
+            }
+            N.nativeClearSelection()
+            assertEquals(0, N.nativeStepSelection(1))
+            assertArrayEquals(intArrayOf(size - 1, 2), N.nativeExtendSelection(-1, mode.code))
+            assertArrayEquals(intArrayOf(1, 3), N.nativeExtendSelection(1, mode.code))
+            assertArrayEquals(intArrayOf(size - 2, 4), N.nativeExtendSelection(-1, mode.code))
+            assertEquals(-1, N.nativeExtendSelection(1, SelectMode.Object.code)[0])
+            assertEquals(-1, N.nativeExtendSelection(0, mode.code)[0])
+            assertEquals(4, N.getSummary().selectedCount)
+        }
+        assertEquals(revision, N.nativeDocumentRevision())
+        assertEquals(undo, N.getSummary().canUndo)
+        assertTrue(N.nativeBeginSession(1, 0))
+        assertEquals(-1, N.nativeExtendSelection(1, SelectMode.Face.code)[0])
+        assertTrue(N.nativeCancelSession())
+        assertEquals(4, N.getSummary().selectedCount)
+        N.nativeSetSelectMode(SelectMode.Object.code)
+        assertEquals(-1, N.nativeExtendSelection(1, SelectMode.Object.code)[0])
+    }
+
     @Test fun confirmedStackTransformsAreOneUndoStepAndRejectStalePlans() {
         val file = requireNotNull(repo.createProject("Stack transform", 0))
         val other = N.nativeAddPrimitive(0)
