@@ -105,7 +105,7 @@
     <string name="landscape">تضاريس بالإزاحة</string>
     <string name="project_details">%1$s · %2$d كيلوبايت</string>
     <string name="viewport_shortcuts">اختصارات نافذة العرض</string>
-    <string name="shortcut_keys">السهم الأيسر والأيمن    العنصر السابق والتالي\nF    تأطير العنصر النشط\nCtrl+A    تحديد الكل\nCtrl+Z    تراجع\nCtrl+Shift+Z    إعادة\nEsc    إلغاء\nعجلة الماوس    تكبير وتصغير\nالقلم    تحديد دقيق</string>
+    <string name="shortcut_keys">السهم الأيسر والأيمن    العنصر السابق والتالي\nF    تأطير العنصر النشط\nCtrl+A    تحديد الكل\nCtrl+Z    تراجع\nCtrl+Shift+Z    إعادة\nEsc    إلغاء\nالسحب بزر الماوس الأوسط    تدوير العرض\nالسحب بالزر الأوسط مع Shift    تحريك العرض\nعجلة الماوس    تكبير وتصغير\nالقلم    تحديد دقيق</string>
     <string name="close">إغلاق</string>
     <string name="modifier">معدّل</string>
     <string name="modifier_title">معدّل %1$s</string>

@@ -50,6 +50,10 @@ class ViewportView(
         }
 
     private val gesture = GestureController(touchSlopPx = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat())
+    private enum class MouseDrag { Orbit, Pan, Ignore }
+    private var mouseDrag: MouseDrag? = null
+    private var mouseX = 0f
+    private var mouseY = 0f
     private var pickRadius = 38f * resources.displayMetrics.density
     private var holdX = 0f
     private var holdY = 0f
@@ -232,6 +236,9 @@ class ViewportView(
         // Only consume the advertised shortcuts. In particular, Ctrl+Alt
         // combinations must remain available to assistive input services.
         when {
+            keyCode == KeyEvent.KEYCODE_ESCAPE && mouseDrag != null &&
+                (event.hasNoModifiers() || event.hasModifiers(KeyEvent.META_SHIFT_ON)) ->
+                mouseDrag = MouseDrag.Ignore
             keyCode == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers() -> cancelViewportGesture()
             modalOpActive -> return super.onKeyDown(keyCode, event)
             keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && event.hasNoModifiers() -> performClick()
@@ -256,7 +263,53 @@ class ViewportView(
         return true
     }
 
+    // Own the whole non-primary mouse stream, including lift when buttonState
+    // is already zero. Camera controls must never start or commit a tool.
+    private fun handleMouseNavigation(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            mouseDrag = null
+            if (event.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE ||
+                event.buttonState == 0 || event.buttonState == MotionEvent.BUTTON_PRIMARY) return false
+
+            requestFocus()
+            removeCallbacks(fireHold)
+            gesture.cancel()
+            mouseX = event.x
+            mouseY = event.y
+            mouseDrag = when {
+                event.buttonState != MotionEvent.BUTTON_TERTIARY -> MouseDrag.Ignore
+                (KeyEvent.normalizeMetaState(event.metaState) and KeyEvent.META_SHIFT_ON) != 0 -> MouseDrag.Pan
+                else -> MouseDrag.Orbit
+            }
+            return true
+        }
+        val drag = mouseDrag ?: return false
+        if (action == MotionEvent.ACTION_CANCEL) {
+            mouseDrag = null
+            return true
+        }
+        if (action == MotionEvent.ACTION_UP) mouseDrag = null
+        else if (action != MotionEvent.ACTION_MOVE || event.buttonState != MotionEvent.BUTTON_TERTIARY) {
+            mouseDrag = MouseDrag.Ignore
+            return true
+        }
+        if (drag == MouseDrag.Ignore) return true
+        val dx = event.x - mouseX
+        val dy = event.y - mouseY
+        mouseX = event.x
+        mouseY = event.y
+        if (dx != 0f || dy != 0f) {
+            runOnGLAndRender(refreshSummary = false) {
+                if (drag == MouseDrag.Pan) NativeEngine.nativePan(dx, dy)
+                else NativeEngine.nativeOrbit(dx, dy)
+            }
+        }
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (handleMouseNavigation(event)) return true
         val action = event.actionMasked
         when (action) {
             MotionEvent.ACTION_DOWN -> {
@@ -530,6 +583,7 @@ class ViewportView(
         removeCallbacks(fireHold)
         gesture.cancel()
         queueEvent { NativeEngine.nativeCancelSession(); NativeEngine.nativeReleaseGL() }
+        mouseDrag = null
         super.onDetachedFromWindow()
     }
 }

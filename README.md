@@ -18,7 +18,7 @@ Enter lengths in metres or add `cm` or `mm`. Rotation accepts degrees and `rad`.
 
 Use **Move snap** in the scrolling toolbar to switch between increments, a fixed world grid and features of other visible objects. A vertex, midpoint or edge target must be reachable under the active axis constraint. The live readout identifies the acquired target. The Snap control toggles snapping. Precise numeric entry bypasses snapping.
 
-The viewport supports a keyboard, mouse wheel and finer stylus picking. With viewport focus, use the arrow keys to step through elements, F to frame the active object, Ctrl+A to select all, Ctrl+Z to undo, Ctrl+Shift+Z to redo and Esc to cancel. Activate the viewport with accessibility services to advance the selection.
+Drag with the middle mouse button to orbit, hold Shift when starting the drag to pan, and scroll the wheel to zoom. These controls work while an editing tool is active. Press Esc to stop a camera drag without cancelling the active tool. Use the primary button to pick and edit. A pen or mouse uses a smaller picking radius than a finger. With viewport focus, use the arrow keys to step through elements, F to frame the active object, Ctrl+A to select all, Ctrl+Z to undo, Ctrl+Shift+Z to redo and Esc to cancel. Activate the viewport with accessibility services to advance the selection.
 
 **Apply** in a modifier inspector lists every step that will become part of the base mesh. Resolve disabled modifiers or missing Boolean targets first. Steps following the chosen modifier stay editable. Undo restores the original stack.
 

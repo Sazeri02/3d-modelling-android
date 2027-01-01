@@ -151,7 +151,7 @@ class AccessibilityTest {
     }
 
     // Run with a clean emulator and the default project, as in device_gate.sh.
-    @Test fun namedActionsTraverseViewportAndReportSelection() {
+    private fun withViewport(check: (ActivityScenario<MainActivity>, ViewportView) -> Unit) {
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
             var canvas: ViewportView? = null
             val end = SystemClock.elapsedRealtime() + 60000
@@ -159,7 +159,104 @@ class AccessibilityTest {
                 activity.onActivity { canvas = viewport(it.window.decorView)?.takeIf(View::isShown) }
                 if (canvas == null) SystemClock.sleep(100)
             }
-            val view = requireNotNull(canvas)
+            check(activity, requireNotNull(canvas))
+        }
+    }
+
+    @Test fun mouseNavigationLeavesActiveEditsAlone() {
+        withViewport { activity, view ->
+            fun camera(): FloatArray {
+                var result = floatArrayOf()
+                val done = CountDownLatch(1)
+                view.queueEvent {
+                    result = NativeEngine.nativeGetCameraBasis()
+                    done.countDown()
+                }
+                assertTrue(done.await(45, TimeUnit.SECONDS))
+                return result
+            }
+            val middle = MotionEvent.BUTTON_TERTIARY
+            fun drag(button: Int, pan: Boolean = false, stop: Int? = null, preview: Boolean = false) {
+                activity.onActivity {
+                    val original = view.activeTool
+                    val start = SystemClock.uptimeMillis()
+                    fun send(action: Int, dx: Float, flags: Int) {
+                        val pointer = MotionEvent.PointerProperties().apply {
+                            id = 0
+                            toolType = MotionEvent.TOOL_TYPE_MOUSE
+                        }
+                        val coords = MotionEvent.PointerCoords().apply {
+                            x = view.width * 0.3f + dx
+                            y = view.height * 0.4f
+                        }
+                        // Releasing Shift during the drag must not turn a pan into an orbit.
+                        val meta = if (pan && action == MotionEvent.ACTION_DOWN) KeyEvent.META_SHIFT_ON else 0
+                        val e = MotionEvent.obtain(start, start + dx.toLong(), action, 1,
+                            arrayOf(pointer), arrayOf(coords), meta, flags, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+                        try {
+                            assertTrue(view.dispatchTouchEvent(e))
+                        } finally {
+                            e.recycle()
+                        }
+                    }
+                    try {
+                        view.activeTool = ToolMode.Move
+                        view.modalOpActive = preview
+                        send(MotionEvent.ACTION_DOWN, 0f, button)
+                        send(MotionEvent.ACTION_MOVE, 60f, button)
+                        when (stop) {
+                            MotionEvent.ACTION_CANCEL -> send(MotionEvent.ACTION_CANCEL, 60f, 0)
+                            KeyEvent.KEYCODE_ESCAPE -> {
+                                assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+                                view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE))
+                                send(MotionEvent.ACTION_MOVE, 80f, button)
+                                send(MotionEvent.ACTION_UP, 90f, 0)
+                            }
+                            else -> send(MotionEvent.ACTION_UP, 90f, 0)
+                        }
+                    } finally {
+                        view.modalOpActive = false
+                        view.activeTool = original
+                    }
+                }
+            }
+            view.queueEvent {
+                NativeEngine.nativeZoom(1f) // finish any launch animation
+                NativeEngine.nativeStepSelection(1)
+            }
+            val initial = camera()
+            val before = NativeEngine.getSummary()
+            assertTrue(before.selectedCount > 0)
+            drag(middle)
+            val orbit = camera()
+            assertEquals("Middle drag must not edit geometry", before.revision, NativeEngine.nativeDocumentRevision())
+            assertEquals(initial[0] - .72f, orbit[0], .00001f)
+            assertArrayEquals(initial.copyOfRange(1, 7), orbit.copyOfRange(1, 7), .00001f)
+            drag(middle, pan = true)
+            val pan = camera()
+            assertArrayEquals(orbit.copyOfRange(0, 3), pan.copyOfRange(0, 3), .00001f)
+            assertTrue((3..5).any { orbit[it] != pan[it] })
+            drag(MotionEvent.BUTTON_SECONDARY)
+            drag(middle or MotionEvent.BUTTON_PRIMARY)
+            assertArrayEquals(pan, camera(), .00001f)
+            drag(middle, stop = KeyEvent.KEYCODE_ESCAPE, preview = true)
+            val escaped = camera()
+            assertEquals(pan[0] - .48f, escaped[0], .00001f)
+            drag(middle, stop = MotionEvent.ACTION_CANCEL)
+            assertEquals(escaped[0] - .48f, camera()[0], .00001f)
+            assertEquals(before.revision, NativeEngine.nativeDocumentRevision())
+            assertEquals(before.selectedCount, NativeEngine.getSummary().selectedCount)
+            assertEquals(before.canUndo, NativeEngine.getSummary().canUndo)
+            drag(MotionEvent.BUTTON_PRIMARY)
+            camera()
+            assertTrue("Primary mouse still edits", NativeEngine.nativeDocumentRevision() > before.revision)
+            assertTrue(NativeEngine.nativeUndo())
+            assertEquals(before.totalTriangles, NativeEngine.getSummary().totalTriangles)
+        }
+    }
+
+    @Test fun namedActionsTraverseViewportAndReportSelection() {
+        withViewport { activity, view ->
             fun step(action: Int): String {
                 val completed = CountDownLatch(1)
                 activity.onActivity {
