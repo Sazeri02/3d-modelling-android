@@ -224,6 +224,8 @@ data class CameraBasis(
 }
 
 data class SceneSummary(
+    val revision: Long = 0,
+    val historyDiscarded: Boolean = false,
     val name: String = "Untitled Project",
     val activeObjectId: Int = 0,
     val selectMode: SelectMode = SelectMode.Face,
@@ -259,6 +261,8 @@ data class SceneSummary(
             var ortho = false
             var pivot = PivotMode.MedianPoint
             var orient = TransformOrientation.World
+            var revision = 0L
+            var historyDiscarded = false
             var selCount = 0
             var diag = MeshDiagnosticsDto()
             val objects = mutableListOf<SceneObjectDto>()
@@ -283,6 +287,8 @@ data class SceneSummary(
                             ortho = p[10] == "1"
                             pivot = PivotMode.fromCode(p[11].toIntOrNull() ?: 0)
                             orient = TransformOrientation.fromCode(p[12].toIntOrNull() ?: 0)
+                            revision = p.getOrNull(14)?.toLongOrNull() ?: 0
+                            historyDiscarded = p.getOrNull(15) == "1"
                             selCount = p[13].toIntOrNull() ?: 0
                         }
                     }
@@ -357,6 +363,8 @@ data class SceneSummary(
                 }
             }
             return SceneSummary(
+                revision = revision,
+                historyDiscarded = historyDiscarded,
                 name = name,
                 activeObjectId = activeId,
                 selectMode = selMode,

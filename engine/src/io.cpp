@@ -1,4 +1,10 @@
 #include "thumbmesh/io.hpp"
+#include "thumbmesh/history.hpp"
+#if defined(__unix__) || defined(__APPLE__)
+#include <unistd.h>
+#include <fcntl.h>
+#include <cerrno>
+#endif
 #include "thumbmesh/ops.hpp"
 
 #include <algorithm>
@@ -833,36 +839,49 @@ bool decompressBytes(const uint8_t* data, size_t size, std::vector<uint8_t>& out
 }
 
 bool writeFileAtomic(const std::string& path, const void* data, size_t size) {
-    std::string tmpPath = path + ".tmp";
-    {
-        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
-        if (!out) return false;
-        if (size > 0) {
-            out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
-        }
-        out.flush();
-        if (!out.good()) {
-            out.close();
-            std::error_code ec;
-            std::filesystem::remove(tmpPath, ec);
-            return false;
-        }
+    // Never fall back to overwriting the destination in place.
+#if defined(__unix__) || defined(__APPLE__)
+    std::string tmp = path + ".XXXXXX";
+    int fd = mkstemp(tmp.data());
+    if (fd < 0) return false;
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    size_t written = 0;
+    while (written < size) {
+        ssize_t n = ::write(fd, bytes + written, size - written);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        written += static_cast<size_t>(n);
     }
+    bool ok = written == size && fsync(fd) == 0;
+    if (close(fd) != 0 || !ok || ::rename(tmp.c_str(), path.c_str()) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    auto parent = std::filesystem::path(path).parent_path();
+    int dir = open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_DIRECTORY);
+    if (dir < 0) return false;
+    ok = fsync(dir) == 0;
+    close(dir);
+    return ok;
+#else
+    std::ofstream out(path + ".tmp", std::ios::binary | std::ios::trunc);
+    out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+    out.close();
+    if (!out) return false;
     std::error_code ec;
-    std::filesystem::rename(tmpPath, path, ec);
-    if (ec) {
-        // Fallback if cross-device rename fails: copy & replace
-        std::filesystem::copy_file(tmpPath, path, std::filesystem::copy_options::overwrite_existing, ec);
-        std::error_code ec2;
-        std::filesystem::remove(tmpPath, ec2);
-        return !ec;
-    }
-    return true;
+    std::filesystem::rename(path + ".tmp", path, ec);
+    return !ec;
+#endif
 }
 
 // --- Native .tmesh Binary Format (v2 portable + CRC32, backward-compatible with v1) ---
 
 std::vector<uint8_t> serializeScene(const Scene& scene) {
+    if (scene.session.active) {
+        Scene committed = scene;
+        committed.cancelSession();
+        return serializeScene(committed);
+    }
     std::vector<uint8_t> buf;
     buf.reserve(4096);
 
@@ -1015,7 +1034,7 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
         o.baseMesh.faces.reserve(fCount);
         for (uint32_t fi = 0; fi < fCount; ++fi) {
             uint32_t nv = 0;
-            if (!r.readU32(nv) || nv < 3 || nv > 1024) return false;
+            if (!r.readU32(nv) || nv < 3 || nv > 65536) return false;
             std::vector<uint32_t> fv(nv);
             for (uint32_t k = 0; k < nv; ++k) {
                 if (!r.readU32(fv[k]) || fv[k] >= vCount) return false;
@@ -1052,7 +1071,7 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
         }
 
         uint32_t modCount = 0;
-        if (!r.readU32(modCount) || modCount > 128) return false;
+        if (!r.readU32(modCount) || modCount > 1024) return false;
         for (uint32_t mi = 0; mi < modCount; ++mi) {
             Modifier mod;
             if (version == 2) {
@@ -1081,21 +1100,74 @@ bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene) {
     return true;
 }
 
-bool saveProject(const Scene& scene, const std::string& path) {
-    auto bytes = serializeScene(scene);
-    return writeFileAtomic(path, bytes.data(), bytes.size());
+static bool reopenable(const std::vector<uint8_t>& bytes) {
+    Scene check;
+    return bytes.size() <= maxSceneBytes && deserializeScene(bytes.data(), bytes.size(), check);
 }
 
-bool loadProject(const std::string& path, Scene& outScene) {
+bool saveProject(const Scene& scene, const std::string& path) {
+    auto bytes = serializeScene(scene);
+    return reopenable(bytes) && writeFileAtomic(path, bytes.data(), bytes.size());
+}
+
+bool saveDocument(const std::vector<uint8_t>& scene, History history, const std::string& path) {
+    if (!reopenable(scene)) return false;
+    history.synchronize(scene);
+    auto undo = history.encode();
+    if (scene.size() + undo.size() + 16 > maxDocumentBytes) return false;
+    std::vector<uint8_t> doc;
+    doc.reserve(scene.size() + undo.size() + 16);
+    writeBytes(doc, "TMSH", 4);
+    writeU32(doc, 3u);
+    writeU32(doc, static_cast<uint32_t>(scene.size()));
+    writeBytes(doc, scene.data(), scene.size());
+    writeBytes(doc, undo.data(), undo.size());
+    writeU32(doc, crc32(doc.data(), doc.size()));
+    return writeFileAtomic(path, doc.data(), doc.size());
+}
+
+bool loadProject(const std::string& path, Scene& outScene, History* history, bool* historyDiscarded) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return false;
     auto size = in.tellg();
-    if (size <= 0 || size > 256 * 1024 * 1024) return false;
+    if (size < 12 || size > static_cast<std::streamoff>(maxDocumentBytes)) return false;
     std::vector<uint8_t> bytes(static_cast<size_t>(size));
     in.seekg(0, std::ios::beg);
-    in.read(reinterpret_cast<char*>(bytes.data()), size);
-    if (!in.good()) return false;
-    return deserializeScene(bytes.data(), bytes.size(), outScene);
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), size)) return false;
+    History restored;
+    bool paired = false;
+    bool hadHistory = false;
+    Reader r(bytes.data(), bytes.size());
+    char magic[4];
+    uint32_t version;
+    if (!r.readBytes(magic, 4) || std::memcmp(magic,"TMSH",4) || !r.readU32(version)) return false;
+    if (version == 3) {
+        uint32_t n = 0, sum = 0;
+        if (bytes.size() < 32 || !r.readU32(n) || n > maxSceneBytes || n > bytes.size()-32) return false;
+        std::memcpy(&sum, bytes.data()+bytes.size()-4, 4);
+        if (crc32(bytes.data(), bytes.size()-4) != sum) return false;
+        if (history) {
+            paired = restored.decode({bytes.begin()+12+n, bytes.end()-4});
+            hadHistory = true;
+        }
+        bytes.erase(bytes.begin(), bytes.begin()+12);
+        bytes.resize(n);
+    } else if (history) {
+        std::error_code ec;
+        hadHistory = std::filesystem::exists(path + ".hist", ec);
+        if (hadHistory) paired = restored.loadFromFile(path + ".hist");
+    }
+    if (!deserializeScene(bytes.data(), bytes.size(), outScene)) return false;
+    if (history) {
+        if (historyDiscarded) *historyDiscarded = false;
+        if (!paired || !restored.matches(bytes)) {
+            restored.clear();
+            restored.push(outScene, "Opened");
+            if (historyDiscarded) *historyDiscarded = hadHistory;
+        }
+        *history = std::move(restored);
+    }
+    return true;
 }
 
 // --- Wavefront OBJ + MTL ---

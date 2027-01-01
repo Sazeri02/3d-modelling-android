@@ -275,15 +275,15 @@ fun OutlinerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(
                             text = when {
-                                diagnostics.watertight -> "Watertight Solid ✓"
+                                diagnostics.watertight -> "Closed edges · intersections unchecked"
                                 diagnostics.manifold -> "Open Manifold (${diagnostics.boundaryEdges} open)"
                                 else -> "Non-Manifold Geometry"
                             },
                             color = when {
-                                diagnostics.watertight -> StudioColors.AccentGreen
+                                diagnostics.watertight -> StudioColors.TextPrimary
                                 diagnostics.manifold -> StudioColors.AccentAmber
                                 else -> StudioColors.AccentRed
                             },
@@ -291,7 +291,7 @@ fun OutlinerSheet(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${diagnostics.quads} quads · ${diagnostics.ngons} n-gons · Area ${"%.2f".format(diagnostics.surfaceArea)}m² · Vol ${"%.2f".format(diagnostics.volume)}m³",
+                            text = "${diagnostics.quads} quads · ${diagnostics.ngons} n-gons · Area ${ "%.5g".format(diagnostics.surfaceArea) } m² · Vol ${if (diagnostics.watertight) "%.5g m³".format(diagnostics.volume) else "unverified"}",
                             color = StudioColors.TextMuted,
                             fontSize = 10.sp
                         )

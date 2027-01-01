@@ -12,6 +12,7 @@ History::History(size_t maxSteps, size_t maxMemoryBytes)
       maxMemoryBytes_(maxMemoryBytes >= 1024 * 1024 ? maxMemoryBytes : 16 * 1024 * 1024) {}
 
 void History::clear() {
+    detached_ = false;
     entries_.clear();
     cursor_ = -1;
 }
@@ -29,8 +30,11 @@ void History::enforceBudget() {
         entries_.erase(entries_.begin());
         if (cursor_ > 0) --cursor_;
     }
-    // Always preserve at least 16 recent undo states even for very dense scenes
-    while (entries_.size() > 16 && memoryUsageBytes() > maxMemoryBytes_) {
+    while (!entries_.empty() && memoryUsageBytes() > maxMemoryBytes_) {
+        if (cursor_ == 0 && entries_.size() > 1) {
+            entries_.pop_back();
+            continue;
+        }
         entries_.erase(entries_.begin());
         if (cursor_ > 0) --cursor_;
     }
@@ -39,13 +43,18 @@ void History::enforceBudget() {
 }
 
 void History::push(const Scene& scene, const std::string& label) {
+    if (scene.session.active) return;
     if (cursor_ + 1 < static_cast<int>(entries_.size())) {
         entries_.erase(entries_.begin() + cursor_ + 1, entries_.end());
     }
 
     auto raw = io::serializeScene(scene);
     HistoryEntry entry;
-    entry.label = label;
+    if (raw.size() > io::maxSceneBytes) {
+        clear();
+        return;
+    }
+    entry.label = label.size() <= 1024 ? label : "Edit";
     entry.compressedSnapshot = io::compressBytes(raw.data(), raw.size());
     entries_.push_back(std::move(entry));
     cursor_ = static_cast<int>(entries_.size()) - 1;
@@ -60,8 +69,17 @@ bool History::canRedo() const {
     return cursor_ >= 0 && cursor_ + 1 < static_cast<int>(entries_.size());
 }
 
+bool History::verifyCursor(const Scene& scene) {
+    if (!detached_) return true;
+    detached_ = false;
+    if (matches(io::serializeScene(scene))) return true;
+    clear();
+    push(scene, "Recovered");
+    return false;
+}
+
 bool History::undo(Scene& scene) {
-    if (!canUndo()) return false;
+    if (!verifyCursor(scene) || !canUndo()) return false;
     int prevCursor = cursor_;
     --cursor_;
     const auto& comp = entries_[static_cast<size_t>(cursor_)].compressedSnapshot;
@@ -75,7 +93,7 @@ bool History::undo(Scene& scene) {
 }
 
 bool History::redo(Scene& scene) {
-    if (!canRedo()) return false;
+    if (!verifyCursor(scene) || !canRedo()) return false;
     int prevCursor = cursor_;
     ++cursor_;
     const auto& comp = entries_[static_cast<size_t>(cursor_)].compressedSnapshot;
@@ -103,7 +121,28 @@ std::string History::redoLabel() const {
     return canRedo() ? entries_[static_cast<size_t>(cursor_ + 1)].label : "";
 }
 
+bool History::matches(const std::vector<uint8_t>& scene) const {
+    if (cursor_ < 0 || cursor_ >= static_cast<int>(entries_.size())) return false;
+    const auto& compressed = entries_[cursor_].compressedSnapshot;
+    std::vector<uint8_t> bytes;
+    return io::decompressBytes(compressed.data(), compressed.size(), bytes) && bytes == scene;
+}
+
+void History::synchronize(const std::vector<uint8_t>& scene) {
+    if (cursor_ < 0) {
+        entries_.push_back({"Opened", {}});
+        cursor_ = 0;
+    }
+    entries_[cursor_].compressedSnapshot = io::compressBytes(scene.data(), scene.size());
+    enforceBudget();
+}
+
 bool History::saveToFile(const std::string& path) const {
+    const auto buf = encode();
+    return io::writeFileAtomic(path, buf.data(), buf.size());
+}
+
+std::vector<uint8_t> History::encode() const {
     std::vector<uint8_t> buf;
     buf.reserve(4096);
     auto append = [&](const void* p, size_t n) {
@@ -127,7 +166,7 @@ bool History::saveToFile(const std::string& path) const {
     }
     uint32_t checksum = io::crc32(buf.data(), buf.size());
     append(&checksum, sizeof(checksum));
-    return io::writeFileAtomic(path, buf.data(), buf.size());
+    return buf;
 }
 
 bool History::loadFromFile(const std::string& path) {
@@ -140,6 +179,13 @@ bool History::loadFromFile(const std::string& path) {
     in.read(reinterpret_cast<char*>(bytes.data()), fSize);
     if (!in.good()) return false;
 
+    if (!decode(bytes)) return false;
+    detached_ = true;
+    return true;
+}
+
+bool History::decode(const std::vector<uint8_t>& bytes) {
+    if (bytes.size() < 12) return false;
     bool isV2 = (std::memcmp(bytes.data(), "THS2", 4) == 0);
     bool isV1 = (std::memcmp(bytes.data(), "THST", 4) == 0);
     if (!isV2 && !isV1) return false;
@@ -166,7 +212,8 @@ bool History::loadFromFile(const std::string& path) {
     if (!readBytes(&count, 4) || !readBytes(&cur, 4)) return false;
     if (count > 512) return false;
     if (count == 0) {
-        entries_.clear();
+        detached_ = false;
+    entries_.clear();
         cursor_ = -1;
         return true;
     }
@@ -192,8 +239,10 @@ bool History::loadFromFile(const std::string& path) {
         loaded.push_back(std::move(e));
     }
 
+    if (pos != payloadSize) return false;
     entries_ = std::move(loaded);
     cursor_ = std::clamp<int>(cur, 0, static_cast<int>(entries_.size()) - 1);
+    enforceBudget();
     return true;
 }
 

@@ -1,0 +1,1 @@
+Unmodified serial C++ core and headers from https://github.com/elalish/manifold/tree/v3.3.2. Optional bindings, exporters, tests and cross sections excluded. The license is also included in the Android assets. Source archive SHA-256 92a37034c407156f71446f9ca03bd4487adeb1b8246a03d1c047b859b1b9d211.

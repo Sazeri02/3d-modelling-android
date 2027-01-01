@@ -107,6 +107,7 @@ struct MeshDiagnostics {
     uint32_t quadCount = 0;
     uint32_t ngonCount = 0;
     uint32_t boundaryEdgeCount = 0;
+    uint32_t nonManifoldVertexCount = 0;
     uint32_t nonManifoldEdgeCount = 0;
     uint32_t degenerateFaceCount = 0;
     int32_t eulerCharacteristic = 0; // V - E + F
@@ -118,6 +119,8 @@ struct MeshDiagnostics {
 // auto-smooth/sharp edges, Catmull-Clark edge creases, UVs, and diagnostics.
 class Mesh {
 public:
+    // Runtime-only. A failed modifier may show its input but must never be baked or exported.
+    bool evaluationFailed = false;
     std::vector<Vertex> vertices;
     std::vector<Face> faces;
     std::unordered_set<EdgeKey, EdgeKeyHash> selectedEdges;

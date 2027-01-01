@@ -24,18 +24,41 @@ Scene g_scene;
 History g_history(128, 32 * 1024 * 1024);
 gl::Renderer g_renderer;
 SnapConfig g_snapConfig;
+uint64_t g_revision = 0;
+bool g_historyDiscarded = false;
+std::mutex g_fileMutex;
+
+void checkpoint(const std::string& label) {
+    if (g_scene.session.active) return;
+    g_history.push(g_scene, label);
+    ++g_revision;
+}
 
 std::string jstrToStd(JNIEnv* env, jstring s) {
     if (!s) return "";
-    const char* c = env->GetStringUTFChars(s, nullptr);
-    std::string out(c ? c : "");
-    if (c) env->ReleaseStringUTFChars(s, c);
-    return out;
+    // File formats and filesystem APIs use standard UTF-8, unlike JNI Modified UTF-8.
+    jclass type = env->GetObjectClass(s);
+    auto getBytes = env->GetMethodID(type, "getBytes", "(Ljava/lang/String;)[B");
+    jstring utf8 = env->NewStringUTF("UTF-8");
+    auto buffer = static_cast<jbyteArray>(env->CallObjectMethod(s, getBytes, utf8));
+    if (!buffer) return {};
+    std::string result(env->GetArrayLength(buffer), '\0');
+    env->GetByteArrayRegion(buffer, 0, result.size(), reinterpret_cast<jbyte*>(result.data()));
+    return result;
+}
+
+jstring javaString(JNIEnv* env, const std::string& text) {
+    auto bytes = env->NewByteArray(text.size());
+    if (!bytes) return nullptr;
+    env->SetByteArrayRegion(bytes, 0, text.size(), reinterpret_cast<const jbyte*>(text.data()));
+    jclass type = env->FindClass("java/lang/String");
+    auto constructor = env->GetMethodID(type, "<init>", "([BLjava/lang/String;)V");
+    return static_cast<jstring>(env->NewObject(type, constructor, bytes, env->NewStringUTF("UTF-8")));
 }
 
 void ensureHistorySeeded() {
     if (g_history.count() == 0) {
-        g_history.push(g_scene, "Initial");
+        checkpoint("Initial");
     }
 }
 
@@ -97,7 +120,8 @@ void buildSceneTemplate(int templateId, const std::string& name) {
         }
     }
     g_history.clear();
-    g_history.push(g_scene, "New Project");
+    g_historyDiscarded = false;
+    checkpoint("New Project");
     g_renderer.camera = gl::CameraState{};
     g_renderer.invalidateCache();
 }
@@ -305,6 +329,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativePickGizmoHandle(JNIEnv*, jobje
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetSelectMode(JNIEnv*, jobject, jint mode) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     g_scene.selectMode = static_cast<SelectMode>(std::clamp<int>(mode, 0, 3));
 }
 
@@ -530,7 +555,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeCommitSession(JNIEnv*, jobject
     g_renderer.hoveredGizmoHandle = GizmoHandle::None;
     std::string lbl = g_scene.commitSession();
     if (lbl.empty()) return JNI_FALSE;
-    g_history.push(g_scene, lbl);
+    checkpoint(lbl);
     return JNI_TRUE;
 }
 
@@ -546,15 +571,21 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeCancelSession(JNIEnv*, jobject
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeCommitHistory(JNIEnv* env, jobject, jstring label) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    g_history.push(g_scene, jstrToStd(env, label));
+    if (g_scene.session.active) return;
+    checkpoint(jstrToStd(env, label));
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUndo(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
     if (g_scene.session.active) g_scene.cancelSession();
+    auto title = g_scene.name;
     bool ok = g_history.undo(g_scene);
-    if (ok) g_renderer.invalidateCache();
+    if (ok) {
+        g_scene.name = title;
+        ++g_revision;
+        g_renderer.invalidateCache();
+    }
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -562,8 +593,13 @@ JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRedo(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
     if (g_scene.session.active) g_scene.cancelSession();
+    auto title = g_scene.name;
     bool ok = g_history.redo(g_scene);
-    if (ok) g_renderer.invalidateCache();
+    if (ok) {
+        g_scene.name = title;
+        ++g_revision;
+        g_renderer.invalidateCache();
+    }
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -597,25 +633,27 @@ JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRenameProject(JNIEnv* env, jobject, jstring name) {
     std::lock_guard<std::mutex> lk(g_mutex);
     std::string n = jstrToStd(env, name);
-    if (!n.empty()) g_scene.name = n;
+    if (!n.empty()) { g_scene.name = n; ++g_revision; }
 }
 
 JNIEXPORT jint JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeAddPrimitive(JNIEnv*, jobject, jint type) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return 0;
     PrimitiveType pt = static_cast<PrimitiveType>(std::clamp<int>(type, 0, 10));
     Vec3 pos{0.0f, 0.5f, 0.0f};
     if (!g_scene.objects.empty()) {
         pos.x = static_cast<float>(g_scene.objects.size() % 4) * 1.25f;
     }
     uint32_t id = g_scene.addPrimitive(pt, "", pos);
-    g_history.push(g_scene, "Add Primitive");
+    checkpoint("Add Primitive");
     return static_cast<jint>(id);
 }
 
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSelectObject(JNIEnv*, jobject, jint id) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     if (g_scene.findObject(static_cast<uint32_t>(id))) {
         g_scene.activeObjectId = static_cast<uint32_t>(id);
     }
@@ -624,17 +662,21 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSelectObject(JNIEnv*, jobject,
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRenameObject(JNIEnv* env, jobject, jint id, jstring name) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     if (g_scene.renameObject(static_cast<uint32_t>(id), jstrToStd(env, name))) {
-        g_history.push(g_scene, "Rename Object");
+        checkpoint("Rename Object");
     }
 }
 
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetObjectFlags(JNIEnv*, jobject, jint id, jboolean visible, jboolean locked) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     if (auto* o = g_scene.findObject(static_cast<uint32_t>(id))) {
+        if (o->visible == bool(visible) && o->locked == bool(locked)) return;
         o->visible = visible;
         o->locked = locked;
+        checkpoint("Object visibility and lock");
     }
 }
 
@@ -646,95 +688,105 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetObjectTransform(
     jfloat sx, jfloat sy, jfloat sz
 ) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     if (g_scene.setObjectTransform(static_cast<uint32_t>(id), {px, py, pz}, {rx, ry, rz}, {sx, sy, sz})) {
-        g_history.push(g_scene, "Edit Transform");
+        checkpoint("Edit Transform");
     }
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetParent(JNIEnv*, jobject, jint childId, jint parentId) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     bool ok = g_scene.setParent(static_cast<uint32_t>(childId), static_cast<uint32_t>(std::max(0, parentId)), true);
-    if (ok) g_history.push(g_scene, "Set Parent");
+    if (ok) checkpoint("Set Parent");
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeDuplicateObject(JNIEnv*, jobject, jint id) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return 0;
     uint32_t copyId = g_scene.duplicateObject(static_cast<uint32_t>(id));
-    if (copyId) g_history.push(g_scene, "Duplicate Object");
+    if (copyId) checkpoint("Duplicate Object");
     return static_cast<jint>(copyId);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeDeleteObject(JNIEnv*, jobject, jint id) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     bool ok = g_scene.deleteObject(static_cast<uint32_t>(id));
-    if (ok) g_history.push(g_scene, "Delete Object");
+    if (ok) checkpoint("Delete Object");
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeMergeObjects(JNIEnv*, jobject, jint primaryId, jint secondaryId) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     uint32_t res = g_scene.mergeObjects(static_cast<uint32_t>(primaryId), static_cast<uint32_t>(secondaryId));
-    if (res) g_history.push(g_scene, "Merge Objects");
+    if (res) checkpoint("Merge Objects");
     return res ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeMergeWithNext(JNIEnv*, jobject, jint primaryId) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     uint32_t other = 0;
     for (const auto& o : g_scene.objects) {
         if (o.id != static_cast<uint32_t>(primaryId)) { other = o.id; break; }
     }
     if (!other) return JNI_FALSE;
     uint32_t res = g_scene.mergeObjects(static_cast<uint32_t>(primaryId), other);
-    if (res) g_history.push(g_scene, "Merge Objects");
+    if (res) checkpoint("Merge Objects");
     return res ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSeparateSelection(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return 0;
     auto* o = g_scene.activeObject();
     if (!o) return 0;
     uint32_t id = g_scene.separateSelectedFaces(o->id);
-    if (id) g_history.push(g_scene, "Separate Selection");
+    if (id) checkpoint("Separate Selection");
     return static_cast<jint>(id);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetOrigin(JNIEnv*, jobject, jint mode) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o) return JNI_FALSE;
     bool ok = g_scene.setOrigin(o->id, static_cast<OriginMode>(std::clamp<int>(mode, 0, 3)));
-    if (ok) g_history.push(g_scene, "Set Origin");
+    if (ok) checkpoint("Set Origin");
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeApplyTransforms(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o) return JNI_FALSE;
     bool ok = g_scene.applyTransforms(o->id);
-    if (ok) g_history.push(g_scene, "Freeze Transforms");
+    if (ok) checkpoint("Freeze Transforms");
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRepairMesh(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return 0;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return 0;
     uint32_t fixed = o->baseMesh.repair();
     auto r = ops::recalculateNormalsOutside(o->baseMesh);
     g_scene.markObjectAndDependentsDirty(o->id);
-    g_history.push(g_scene, "Repair Mesh");
+    checkpoint("Repair Mesh");
     return static_cast<jint>(fixed + r.affectedCount);
 }
 
@@ -745,6 +797,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeTransformDelta(
     JNIEnv*, jobject, jint toolMode, jint axisLock, jfloat dx, jfloat dy, jfloat dz
 ) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return;
     AxisLock axis = static_cast<AxisLock>(std::clamp<int>(axisLock, 0, 6));
@@ -782,6 +835,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeTransformDelta(
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeExtrude(JNIEnv*, jobject, jfloat distance, jint axisLock, jint extrudeMode) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     ops::OpResult r;
@@ -795,36 +849,39 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeExtrude(JNIEnv*, jobject, jflo
         r = ops::extrudeFaces(o->baseMesh, distance, static_cast<AxisLock>(std::clamp<int>(axisLock, 0, 6)),
                               static_cast<ops::ExtrudeMode>(std::clamp<int>(extrudeMode, 0, 2)));
     }
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Extrude"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Extrude"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeInset(JNIEnv*, jobject, jfloat thickness, jfloat depth, jboolean individual) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::insetFaces(o->baseMesh, thickness, depth, individual);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Inset"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Inset"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeBevel(JNIEnv*, jobject, jfloat width, jint segments, jfloat profile) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     ops::OpResult r;
     if (g_scene.selectMode == SelectMode::Edge) r = ops::bevelEdges(o->baseMesh, width, segments, profile);
     else if (g_scene.selectMode == SelectMode::Vertex) r = ops::bevelVertices(o->baseMesh, width);
     else r = ops::bevelFaces(o->baseMesh, width, segments, profile);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Bevel"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Bevel"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeLoopCut(JNIEnv*, jobject, jfloat slide, jint cuts) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     o->baseMesh.ensureTopology();
@@ -838,7 +895,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeLoopCut(JNIEnv*, jobject, jflo
     if (r.ok) {
         g_scene.selectMode = SelectMode::Edge;
         g_scene.markObjectAndDependentsDirty(o->id);
-        g_history.push(g_scene, "Loop Cut");
+        checkpoint("Loop Cut");
     }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
@@ -846,80 +903,88 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeLoopCut(JNIEnv*, jobject, jflo
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSubdivide(JNIEnv*, jobject, jint levels, jboolean simple) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = simple ? ops::subdivideSimple(o->baseMesh, levels) : ops::subdivideCatmullClark(o->baseMesh, levels);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, simple ? "Simple Subdivide" : "Catmull-Clark"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint(simple ? "Simple Subdivide" : "Catmull-Clark"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeBridgeEdges(JNIEnv*, jobject, jint segments) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::bridgeSelectedEdges(o->baseMesh, segments);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Bridge"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Bridge"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeFillSelection(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::fillSelection(o->baseMesh, g_scene.selectMode);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Fill Face"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Fill Face"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativePokeFaces(JNIEnv*, jobject, jfloat offset) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::pokeFaces(o->baseMesh, offset);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Poke Faces"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Poke Faces"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeTriangulate(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::triangulateSelection(o->baseMesh);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Triangulate"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Triangulate"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeQuadrangulate(JNIEnv*, jobject, jfloat maxAngleDeg) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::quadrangulateSelection(o->baseMesh, maxAngleDeg);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Tris to Quads"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Tris to Quads"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeDissolveEdges(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::dissolveEdges(o->baseMesh);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Dissolve Edges"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Dissolve Edges"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeConnectVertices(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::connectVertices(o->baseMesh);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Connect Vertices"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Connect Vertices"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -928,6 +993,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeBisect(
     JNIEnv*, jobject, jint axis, jboolean clearInner, jboolean clearOuter, jboolean fillCap
 ) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     Vec3 center = o->baseMesh.bounds().center();
@@ -935,136 +1001,146 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeBisect(
     if (axis == 0) normal = {1, 0, 0};
     else if (axis == 2) normal = {0, 0, 1};
     auto r = ops::bisectMesh(o->baseMesh, center, normal, clearInner, clearOuter, fillCap);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Bisect Plane"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Bisect Plane"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSmoothSelection(JNIEnv*, jobject, jint iterations, jfloat lambda) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::smoothSelection(o->baseMesh, g_scene.selectMode, iterations, lambda);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Smooth"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Smooth"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeFlattenSelection(JNIEnv*, jobject, jint axis) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::flattenSelection(o->baseMesh, g_scene.selectMode, static_cast<AxisLock>(std::clamp<int>(axis, 0, 6)));
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Flatten"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Flatten"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeMergeVertices(JNIEnv*, jobject, jfloat weldDist) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
-    auto r = (weldDist > 0.0f && o->baseMesh.selectedVertexCount() < 2)
-        ? ops::weldAllByDistance(o->baseMesh, weldDist)
-        : ops::mergeSelectedVertices(o->baseMesh, weldDist);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Merge Vertices"); }
+    auto r = ops::mergeSelectedVertices(o->baseMesh, weldDist);
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Merge Vertices"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSymmetrize(JNIEnv*, jobject, jint axis) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::symmetrizeMesh(o->baseMesh, axis, true);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Symmetrize"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Symmetrize"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeDeleteSelection(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     if (g_scene.selectMode == SelectMode::Object) {
         bool ok = g_scene.deleteObject(o->id);
-        if (ok) g_history.push(g_scene, "Delete Object");
+        if (ok) checkpoint("Delete Object");
         return ok ? JNI_TRUE : JNI_FALSE;
     }
     auto r = ops::deleteSelection(o->baseMesh, g_scene.selectMode);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Delete"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Delete"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeDuplicateFaces(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::duplicateSelectedFaces(o->baseMesh, {0.0f, 0.25f, 0.0f});
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Duplicate Faces"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Duplicate Faces"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeFlipNormals(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::flipNormals(o->baseMesh);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Flip Normals"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Flip Normals"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRecalculateNormals(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::recalculateNormalsOutside(o->baseMesh);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Recalc Normals"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Recalc Normals"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetEdgeCrease(JNIEnv*, jobject, jfloat crease) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::setEdgeCreaseOnSelection(o->baseMesh, crease);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, "Edge Crease"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint("Edge Crease"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetEdgeSharp(JNIEnv*, jobject, jboolean sharp) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     auto r = ops::setEdgeSharpOnSelection(o->baseMesh, sharp);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, sharp ? "Mark Sharp" : "Clear Sharp"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint(sharp ? "Mark Sharp" : "Clear Sharp"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSetSmoothShading(JNIEnv*, jobject, jboolean smooth, jfloat autoSmoothAngleDeg) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     o->baseMesh.autoSmoothAngleDeg = std::clamp(autoSmoothAngleDeg, 0.0f, 180.0f);
     auto r = ops::setSmoothShading(o->baseMesh, smooth);
-    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); g_history.push(g_scene, smooth ? "Shade Smooth" : "Shade Flat"); }
+    if (r.ok) { g_scene.markObjectAndDependentsDirty(o->id); checkpoint(smooth ? "Shade Smooth" : "Shade Flat"); }
     return r.ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeProjectUVs(JNIEnv*, jobject, jint projMode, jfloat scale) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o || o->locked) return JNI_FALSE;
     o->baseMesh.projectUVs(static_cast<UVProjection>(std::clamp<int>(projMode, 0, 3)), scale);
     g_scene.markObjectAndDependentsDirty(o->id);
-    g_history.push(g_scene, "Auto UV Project");
+    checkpoint("Auto UV Project");
     return JNI_TRUE;
 }
 
@@ -1073,19 +1149,24 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeProjectUVs(JNIEnv*, jobject, j
 JNIEXPORT jint JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeAddModifier(JNIEnv*, jobject, jint type) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return 0;
     auto* o = g_scene.activeObject();
     if (!o) return 0;
     uint32_t id = g_scene.addModifier(o->id, static_cast<ModifierType>(std::clamp<int>(type, 0, 8)));
-    if (id) g_history.push(g_scene, "Add Modifier");
+    if (id) checkpoint("Add Modifier");
     return static_cast<jint>(id);
 }
 
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeToggleModifier(JNIEnv*, jobject, jint modId, jboolean enabled) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     if (auto* o = g_scene.activeObject()) {
+        if (o->locked) return;
         if (auto* m = g_scene.findModifier(o->id, static_cast<uint32_t>(modId))) {
+            if (m->enabled == bool(enabled)) return;
             m->enabled = enabled;
+            checkpoint("Toggle Modifier");
             g_scene.markObjectAndDependentsDirty(o->id);
         }
     }
@@ -1094,19 +1175,21 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeToggleModifier(JNIEnv*, jobjec
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeReorderModifier(JNIEnv*, jobject, jint modId, jint delta) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     auto* o = g_scene.activeObject();
     if (!o) return JNI_FALSE;
     bool ok = g_scene.reorderModifier(o->id, static_cast<uint32_t>(modId), delta);
-    if (ok) g_history.push(g_scene, "Reorder Modifier");
+    if (ok) checkpoint("Reorder Modifier");
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRemoveModifier(JNIEnv*, jobject, jint modId) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     if (auto* o = g_scene.activeObject()) {
         if (g_scene.removeModifier(o->id, static_cast<uint32_t>(modId))) {
-            g_history.push(g_scene, "Remove Modifier");
+            checkpoint("Remove Modifier");
         }
     }
 }
@@ -1114,9 +1197,10 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeRemoveModifier(JNIEnv*, jobjec
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeApplyModifier(JNIEnv*, jobject, jint modId) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     if (auto* o = g_scene.activeObject()) {
         if (g_scene.applyModifier(o->id, static_cast<uint32_t>(modId))) {
-            g_history.push(g_scene, "Apply Modifier");
+            checkpoint("Apply Modifier");
         }
     }
 }
@@ -1129,8 +1213,9 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUpdateModifierParams(
     jboolean flagA, jboolean flagB, jboolean flagC
 ) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     auto* o = g_scene.activeObject();
-    if (!o) return;
+    if (!o || o->locked) return;
     auto* m = g_scene.findModifier(o->id, static_cast<uint32_t>(modId));
     if (!m) return;
     switch (m->type) {
@@ -1151,6 +1236,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUpdateModifierParams(
             m->bevelAngleDeg = std::clamp(floatC, 5.0f, 120.0f);
             break;
         case ModifierType::Boolean:
+            if (!g_scene.validBooleanTarget(o->id, intB)) return;
             m->booleanOp = static_cast<BooleanOp>(std::clamp<int>(intA, 0, 2));
             m->booleanTargetObjectId = static_cast<uint32_t>(std::max(0, intB));
             break;
@@ -1178,6 +1264,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUpdateModifierParams(
             break;
     }
     g_scene.markObjectAndDependentsDirty(o->id);
+    checkpoint("Edit Modifier");
 }
 
 // --- Materials ---
@@ -1185,12 +1272,13 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUpdateModifierParams(
 JNIEXPORT void JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeAssignMaterial(JNIEnv*, jobject, jint materialIndex) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     auto* o = g_scene.activeObject();
     if (!o) return;
     uint32_t idx = static_cast<uint32_t>(std::clamp<int>(materialIndex, 0, std::max(0, static_cast<int>(g_scene.materials.size()) - 1)));
     ops::assignMaterialToSelectedFaces(o->baseMesh, idx);
     g_scene.markObjectAndDependentsDirty(o->id);
-    g_history.push(g_scene, "Assign Material");
+    checkpoint("Assign Material");
 }
 
 JNIEXPORT void JNICALL
@@ -1198,11 +1286,13 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUpdateMaterial(
     JNIEnv*, jobject, jint matIdx, jfloat r, jfloat g, jfloat b, jfloat metallic, jfloat roughness
 ) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return;
     if (matIdx < 0 || matIdx >= static_cast<int>(g_scene.materials.size())) return;
     auto& m = g_scene.materials[static_cast<size_t>(matIdx)];
     m.baseColor = {std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f), 1.0f};
     m.metallic = std::clamp(metallic, 0.0f, 1.0f);
     m.roughness = std::clamp(roughness, 0.04f, 1.0f);
+    checkpoint("Edit Material");
 }
 
 JNIEXPORT jint JNICALL
@@ -1210,16 +1300,18 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeAddMaterial(
     JNIEnv* env, jobject, jstring name, jfloat r, jfloat g, jfloat b, jfloat metallic, jfloat roughness
 ) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return 0;
     uint32_t idx = g_scene.addMaterial(jstrToStd(env, name), {r, g, b, 1.0f}, metallic, roughness);
-    g_history.push(g_scene, "Add Material");
+    checkpoint("Add Material");
     return static_cast<jint>(idx);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeDeleteMaterial(JNIEnv*, jobject, jint matIdx) {
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_scene.session.active) return JNI_FALSE;
     bool ok = g_scene.deleteMaterial(static_cast<uint32_t>(std::max(0, matIdx)));
-    if (ok) g_history.push(g_scene, "Delete Material");
+    if (ok) checkpoint("Delete Material");
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -1236,7 +1328,7 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
     // MAT|idx|name|r|g|b|metallic|roughness
     std::ostringstream ss;
     ss.imbue(std::locale::classic());
-    ss << std::fixed << std::setprecision(4);
+    ss << std::setprecision(9);
 
     size_t selCount = 0;
     if (const auto* active = g_scene.activeObject()) {
@@ -1252,10 +1344,14 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
        << (g_history.canRedo() ? 1 : 0) << "|" << escapeField(g_history.undoLabel()) << "|"
        << escapeField(g_history.redoLabel()) << "|" << (g_renderer.camera.orthographic ? 1 : 0) << "|"
        << static_cast<int>(g_scene.pivotMode) << "|" << static_cast<int>(g_scene.transformOrientation) << "|"
-       << selCount << "\n";
+       << selCount << "|" << g_revision << "|" << g_historyDiscarded << "\n";
 
     if (const auto* active = g_scene.activeObject()) {
-        MeshDiagnostics d = g_scene.ensureEvaluated(active->id).diagnose();
+        Mesh worldMesh;
+        const Mesh& evaluated = g_scene.ensureEvaluated(active->id);
+        worldMesh.append(evaluated, g_scene.worldMatrix(active->id), 0);
+        worldMesh.evaluationFailed = evaluated.evaluationFailed;
+        MeshDiagnostics d = worldMesh.diagnose();
         ss << "DIAG|" << (d.watertight ? 1 : 0) << "|" << (d.manifold ? 1 : 0) << "|"
            << d.quadCount << "|" << d.ngonCount << "|" << d.boundaryEdgeCount << "|"
            << d.surfaceArea << "|" << std::fabs(d.signedVolume) << "\n";
@@ -1316,31 +1412,48 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeGetSceneSummary(JNIEnv* env, j
         ss << "MAT|" << i << "|" << escapeField(mat.name) << "|" << mat.baseColor.x << "|"
            << mat.baseColor.y << "|" << mat.baseColor.z << "|" << mat.metallic << "|" << mat.roughness << "\n";
     }
-    return env->NewStringUTF(ss.str().c_str());
+    return javaString(env, ss.str());
 }
 
 // --- File I/O ---
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeSaveProject(JNIEnv* env, jobject, jstring path) {
-    std::lock_guard<std::mutex> lk(g_mutex);
-    std::string p = jstrToStd(env, path);
-    bool ok = io::saveProject(g_scene, p);
-    if (ok) g_history.saveToFile(p + ".hist");
-    return ok ? JNI_TRUE : JNI_FALSE;
+    std::lock_guard<std::mutex> writing(g_fileMutex);
+    const std::string p = jstrToStd(env, path);
+    History history;
+    std::vector<uint8_t> committed;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        committed = io::serializeScene(g_scene);
+        history = g_history;
+    }
+    return io::saveDocument(committed, std::move(history), p) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_sazeri_thumbmesh_core_NativeEngine_nativeCopyDocument(
+        JNIEnv* env, jobject, jstring source, jstring destination, jstring name) {
+    std::lock_guard<std::mutex> writing(g_fileMutex);
+    Scene doc;
+    History history;
+    if (!io::loadProject(jstrToStd(env, source), doc, &history)) return JNI_FALSE;
+    doc.name = jstrToStd(env, name);
+    return io::saveDocument(io::serializeScene(doc), std::move(history), jstrToStd(env, destination));
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeLoadProject(JNIEnv* env, jobject, jstring path) {
-    std::lock_guard<std::mutex> lk(g_mutex);
-    std::string p = jstrToStd(env, path);
+    std::lock_guard<std::mutex> writing(g_fileMutex);
     Scene loaded;
-    if (!io::loadProject(p, loaded)) return JNI_FALSE;
+    History history;
+    bool discarded = false;
+    if (!io::loadProject(jstrToStd(env, path), loaded, &history, &discarded)) return JNI_FALSE;
+    std::lock_guard<std::mutex> lk(g_mutex);
     g_scene = std::move(loaded);
-    if (!g_history.loadFromFile(p + ".hist")) {
-        g_history.clear();
-        g_history.push(g_scene, "Opened");
-    }
+    g_history = std::move(history);
+    g_historyDiscarded = discarded;
+    ++g_revision;
     g_renderer.camera = gl::CameraState{};
     g_renderer.invalidateCache();
     return JNI_TRUE;
@@ -1367,9 +1480,12 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeExportSTL(JNIEnv* env, jobject
 JNIEXPORT jboolean JNICALL
 Java_com_sazeri_thumbmesh_core_NativeEngine_nativeImportModel(JNIEnv* env, jobject, jstring path, jboolean append) {
     std::lock_guard<std::mutex> lk(g_mutex);
-    bool ok = io::importModel(jstrToStd(env, path), g_scene, append);
+    if (g_scene.session.active) return JNI_FALSE;
+    Scene candidate = g_scene;
+    bool ok = io::importModel(jstrToStd(env, path), candidate, append);
     if (ok) {
-        g_history.push(g_scene, "Import Model");
+        g_scene = std::move(candidate);
+        checkpoint("Import Model");
         g_renderer.invalidateCache();
         g_renderer.camera.frameBounds(g_scene.sceneBounds());
     }

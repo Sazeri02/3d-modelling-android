@@ -15,6 +15,20 @@ add_library(thumbmesh_engine STATIC
     src/picking.cpp
     src/io.cpp
 )
+# Keep the serial core inside the engine archive for host tools and Android alike.
+set(MANIFOLD_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/third_party/manifold)
+file(GLOB MANIFOLD_CORE CONFIGURE_DEPENDS "${MANIFOLD_ROOT}/src/*.cpp")
+add_library(thumbmesh_manifold OBJECT ${MANIFOLD_CORE})
+target_compile_definitions(thumbmesh_manifold PRIVATE MANIFOLD_PAR=-1)
+target_include_directories(thumbmesh_manifold PRIVATE ${MANIFOLD_ROOT}/include)
+set_target_properties(thumbmesh_manifold PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NOT MSVC)
+    target_compile_options(thumbmesh_manifold PRIVATE -ffp-contract=off)
+endif()
+target_sources(thumbmesh_engine PRIVATE $<TARGET_OBJECTS:thumbmesh_manifold>)
+target_include_directories(thumbmesh_engine SYSTEM PRIVATE ${MANIFOLD_ROOT}/include)
+target_compile_definitions(thumbmesh_engine PRIVATE MANIFOLD_PAR=-1)
+
 
 target_include_directories(thumbmesh_engine
     PUBLIC

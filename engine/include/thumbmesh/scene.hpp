@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "thumbmesh/mesh.hpp"
 #include "thumbmesh/modifiers.hpp"
@@ -53,6 +54,8 @@ struct Material {
     Vec3 emissive{0.0f, 0.0f, 0.0f};
 };
 
+class PickIndex;
+
 struct SceneObject {
     uint32_t id = 0;
     std::string name = "Object";
@@ -67,6 +70,8 @@ struct SceneObject {
     Mesh baseMesh;
     std::vector<Modifier> modifiers;
 
+    mutable std::shared_ptr<const PickIndex> pickIndex;
+    mutable uint64_t pickVersion = 0;
     mutable Mesh evaluatedMesh;
     mutable bool evalDirty = true;
     mutable uint64_t evalVersion = 1;
@@ -86,6 +91,8 @@ struct InteractiveSession {
     PivotMode pivotMode = PivotMode::MedianPoint;
 
     // Pre-operation snapshot for instant zero-drift preview & clean cancel
+    bool previewValid = false;
+    std::vector<uint32_t> affectedVertices;
     Mesh baseSnapshot;
     Vec3 origObjPos{};
     Vec3 origObjRotDeg{};
@@ -157,7 +164,8 @@ public:
     // Evaluation & queries
     Mat4 worldMatrix(uint32_t objectId) const;
     const Mesh& ensureEvaluated(uint32_t objectId) const;
-    void markObjectAndDependentsDirty(uint32_t objectId) const;
+    bool validBooleanTarget(uint32_t owner, uint32_t target) const;
+    void markObjectAndDependentsDirty(uint32_t objectId, bool transformOnly = false) const;
 
     Vec3 computeActivePivotWorld() const;
     AABB sceneBounds() const;

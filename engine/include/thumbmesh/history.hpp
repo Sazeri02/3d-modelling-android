@@ -34,11 +34,18 @@ public:
     std::string undoLabel() const;
     std::string redoLabel() const;
 
+    // Embed the undo cursor with exactly the scene that will be published.
+    bool matches(const std::vector<uint8_t>& scene) const;
+    void synchronize(const std::vector<uint8_t>& scene);
+    std::vector<uint8_t> encode() const;
+    bool decode(const std::vector<uint8_t>& bytes);
     bool saveToFile(const std::string& path) const;
     bool loadFromFile(const std::string& path);
 
 private:
     void enforceBudget();
+    bool verifyCursor(const Scene& scene);
+    bool detached_ = false;
 
     size_t maxSteps_ = 128;
     size_t maxMemoryBytes_ = 32 * 1024 * 1024;

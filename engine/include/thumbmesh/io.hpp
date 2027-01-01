@@ -6,12 +6,15 @@
 #include <string>
 #include <vector>
 
+namespace tmesh { class History; }
 namespace tmesh::io {
+inline constexpr size_t maxSceneBytes = 256u * 1024 * 1024;
+inline constexpr size_t maxDocumentBytes = maxSceneBytes + 34u * 1024 * 1024;
 
 // CRC32 (IEEE 802.3) utility & fast lossless byte compression for snapshots.
 uint32_t crc32(const uint8_t* data, size_t size);
 std::vector<uint8_t> compressBytes(const uint8_t* data, size_t size);
-bool decompressBytes(const uint8_t* data, size_t size, std::vector<uint8_t>& out, size_t maxOutBytes = 128 * 1024 * 1024);
+bool decompressBytes(const uint8_t* data, size_t size, std::vector<uint8_t>& out, size_t maxOutBytes = maxSceneBytes);
 
 // Atomic file write helper (writes .tmp, flushes, renames atomically).
 bool writeFileAtomic(const std::string& path, const void* data, size_t size);
@@ -20,7 +23,10 @@ bool writeFileAtomic(const std::string& path, const void* data, size_t size);
 std::vector<uint8_t> serializeScene(const Scene& scene);
 bool deserializeScene(const uint8_t* data, size_t size, Scene& outScene);
 bool saveProject(const Scene& scene, const std::string& path);
-bool loadProject(const std::string& path, Scene& outScene);
+// The application stores a v2 scene and a checked history in one atomic v3 file.
+bool saveDocument(const std::vector<uint8_t>& scene, History history, const std::string& path);
+bool loadProject(const std::string& path, Scene& outScene, History* history = nullptr,
+                 bool* historyDiscarded = nullptr);
 
 // Wavefront OBJ + MTL export & import (preserves quads/n-gons, UVs, smooth groups, MTL materials).
 bool exportOBJ(const Scene& scene, const std::string& objPath);

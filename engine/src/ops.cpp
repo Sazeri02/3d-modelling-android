@@ -1,3 +1,4 @@
+#include "thumbmesh/modifiers.hpp"
 #include "thumbmesh/ops.hpp"
 
 #include <algorithm>
@@ -273,6 +274,8 @@ OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode ext
 
     Vec3 avgNormal{};
     for (uint32_t fi : selFaces) avgNormal += mesh.faces[fi].normal;
+    if (extrudeMode == ExtrudeMode::Region && avgNormal.lengthSq() < 1e-10f && axis == AxisLock::Free)
+        return {false, 0, "Opposing faces need Individual or Along Normals"};
     avgNormal = avgNormal.normalized({0.0f, 1.0f, 0.0f});
 
     Vec3 regionMoveDir = avgNormal;
@@ -297,6 +300,13 @@ OpResult extrudeFaces(Mesh& mesh, float distance, AxisLock axis, ExtrudeMode ext
         }
     }
 
+    if (extrudeMode == ExtrudeMode::Region) {
+        for (const auto& e : boundary) {
+            const auto edge = mesh.vertices[e.u].pos - mesh.vertices[e.v].pos;
+            if (edge.cross(regionMoveDir).lengthSq() <= 1e-12f * edge.lengthSq())
+                return {false, 0, "Extrusion parallel to a boundary edge"};
+        }
+    }
     std::unordered_map<uint32_t, uint32_t> dupMap;
     for (uint32_t vi : oldVerts) {
         Vec3 delta;
@@ -374,20 +384,8 @@ OpResult extrudeEdges(Mesh& mesh, const Vec3& delta) {
     return {true, static_cast<uint32_t>(edges.size()), "Extruded edges"};
 }
 
-OpResult extrudeVertices(Mesh& mesh, const Vec3& delta) {
-    std::vector<uint32_t> sel;
-    for (uint32_t i = 0; i < static_cast<uint32_t>(mesh.vertices.size()); ++i) {
-        if (mesh.vertices[i].selected) sel.push_back(i);
-    }
-    if (sel.empty()) return {false, 0, "Select vertices first"};
-
-    for (uint32_t vi : sel) {
-        mesh.vertices[vi].selected = false;
-        uint32_t nv = mesh.addVertex(mesh.vertices[vi].pos + delta, true, mesh.vertices[vi].uv);
-        mesh.selectedEdges.insert(EdgeKey(vi, nv));
-    }
-    mesh.markTopologyDirty();
-    return {true, static_cast<uint32_t>(sel.size()), "Extruded vertices"};
+OpResult extrudeVertices(Mesh&, const Vec3&) {
+    return {false, 0, "Select edges or faces to extrude. Loose edges are unsupported."};
 }
 
 OpResult insetFaces(Mesh& mesh, float thickness, float depth, bool individual) {
@@ -433,7 +431,9 @@ OpResult insetFaces(Mesh& mesh, float thickness, float depth, bool individual) {
                 if (mLen > 1e-4f) {
                     Vec3 miterDir = miter / mLen;
                     float cosHalf = std::max(0.35f, miterDir.dot(in1));
-                    float dist = std::min(tVal * avgRadius, (center - pCurr).length() * 0.92f * cosHalf);
+                    float shortEdge = std::min((pPrev-pCurr).length(), (pNext-pCurr).length());
+                    float dist = std::min({tVal * avgRadius, (center-pCurr).length() * 0.92f * cosHalf,
+                                           0.45f * shortEdge * cosHalf});
                     offsetVec = miterDir * (dist / cosHalf);
                     // Guard: ensure offset moves toward face interior
                     if (offsetVec.dot(center - pCurr) < 0.0f) {
@@ -550,7 +550,8 @@ OpResult insetFaces(Mesh& mesh, float thickness, float depth, bool individual) {
     return {true, static_cast<uint32_t>(selFaces.size()), "Inset face region"};
 }
 
-OpResult bevelEdges(Mesh& mesh, float width, int segments, float profile) {
+OpResult bevelEdges(Mesh& original, float width, int segments, float profile) {
+    Mesh mesh = original;
     mesh.ensureTopology();
     mesh.recomputeNormals();
     float w = std::clamp(width, 0.002f, 0.45f);
@@ -991,6 +992,15 @@ OpResult bevelEdges(Mesh& mesh, float width, int segments, float profile) {
     }
 
     mesh.compact();
+    for (const auto& t : mesh.triangulate()) {
+        Vec3 a = mesh.vertices[t.v0].pos;
+        Vec3 ab = mesh.vertices[t.v1].pos - a, ac = mesh.vertices[t.v2].pos - a;
+        if (ab.cross(ac).lengthSq() <= std::max(1e-20f, ab.lengthSq()*ac.lengthSq()*1e-14f))
+            return {false, 0, "Bevel would collapse a face. Reduce width or segments."};
+    }
+    if (original.diagnose().watertight && !mesh.diagnose().watertight)
+        return {false, 0, "Bevel would break the surface"};
+    original = std::move(mesh);
     return {true, static_cast<uint32_t>(bevelEdgeList.size()), "Beveled edges"};
 }
 
@@ -1159,6 +1169,39 @@ OpResult loopCut(Mesh& mesh, uint32_t edgeIndex, float slide, int cuts) {
             sv.push_back(mesh.addVertex(p, false, uv));
         }
         splitVerts[ek] = std::move(sv);
+    }
+
+    // A strip ending at a triangle or cap still splits its shared edge.
+    // Splice those vertices into every unvisited neighbor in local winding order.
+    for (uint32_t fi = 0; fi < mesh.faces.size(); ++fi) {
+        if (visitedFaces.count(fi)) continue;
+        auto& face = mesh.faces[fi];
+        std::vector<uint32_t> loop;
+        for (size_t i = 0; i < face.verts.size(); ++i) {
+            const uint32_t u = face.verts[i], v = face.verts[(i+1) % face.verts.size()];
+            loop.push_back(u);
+            auto it = splitVerts.find(EdgeKey(u,v));
+            if (it == splitVerts.end()) continue;
+            const auto& chain = it->second;
+            if (directedRing.at(it->first).first == u)
+                loop.insert(loop.end(), chain.begin(), chain.end());
+            else loop.insert(loop.end(), chain.rbegin(), chain.rend());
+        }
+        face.verts = std::move(loop);
+    }
+    for (const auto& [key, chain] : splitVerts) {
+        bool sharp = mesh.sharpEdges.erase(key) > 0;
+        float crease = mesh.edgeCrease(key.a, key.b);
+        mesh.edgeCreases.erase(key);
+        auto [prev, end] = directedRing.at(key);
+        auto inherit = [&](uint32_t next) {
+            EdgeKey edge(prev, next);
+            if (sharp) mesh.sharpEdges.insert(edge);
+            if (crease > 0) mesh.edgeCreases[edge] = crease;
+            prev = next;
+        };
+        for (auto vi : chain) inherit(vi);
+        inherit(end);
     }
 
     // Split each visited quad into (numCuts + 1) clean quads
@@ -1397,6 +1440,16 @@ OpResult subdivideSimple(Mesh& mesh, int levels) {
             Vec2 uv = (mesh.vertices[e.v0].uv + mesh.vertices[e.v1].uv) * 0.5f;
             eMid[EdgeKey(e.v0, e.v1)] = mesh.addVertex(mid, false, uv);
         }
+        for (const auto& [edge, mid] : eMid) {
+            for (auto* set : {&mesh.sharpEdges, &mesh.selectedEdges}) {
+                if (set->erase(edge)) {
+                    set->emplace(edge.a, mid);
+                    set->emplace(mid, edge.b);
+                }
+            }
+            if (auto item = mesh.edgeCreases.extract(edge); item)
+                mesh.edgeCreases[{edge.a,mid}] = mesh.edgeCreases[{mid,edge.b}] = item.mapped();
+        }
         std::vector<Face> oldFaces = mesh.faces;
         mesh.faces.clear();
         for (const auto& f : oldFaces) {
@@ -1422,6 +1475,18 @@ OpResult subdivideSimple(Mesh& mesh, int levels) {
         mesh.recomputeNormals();
     }
     return {true, static_cast<uint32_t>(mesh.faces.size()), "Subdivided mesh"};
+}
+
+// +1 if an existing face traverses the boundary in the proposed direction.
+static int boundaryDirection(const Mesh& mesh, uint32_t u, uint32_t v) {
+    int ei = mesh.findEdgeIndex(u, v);
+    if (ei < 0) return 0;
+    const auto& edge = mesh.edges()[ei];
+    if (edge.faces.size() != 1) return 2;
+    const auto& loop = mesh.faces[edge.faces.front()].verts;
+    for (size_t i = 0; i < loop.size(); ++i)
+        if (loop[i] == u) return loop[(i+1)%loop.size()] == v ? 1 : -1;
+    return 0;
 }
 
 OpResult bridgeSelectedEdges(Mesh& mesh, int segments) {
@@ -1495,6 +1560,9 @@ OpResult bridgeSelectedEdges(Mesh& mesh, int segments) {
     }
 
     size_t n = c0.verts.size();
+    if (n < 2) return {false, 0, "Need two boundary chains"};
+    if (boundaryDirection(mesh, c0.verts[0], c0.verts[1]) == 1)
+        std::reverse(c0.verts.begin(), c0.verts.end());
     // Minimize total squared bridge edge length across alignment shifts & reversal (avoids bowtie twist!)
     std::vector<uint32_t> bestC1 = c1.verts;
     float bestCost = std::numeric_limits<float>::max();
@@ -1502,6 +1570,9 @@ OpResult bridgeSelectedEdges(Mesh& mesh, int segments) {
     auto testOrder = [&](const std::vector<uint32_t>& cand) {
         float cost = 0.0f;
         for (size_t i = 0; i < n; ++i) {
+            auto j = (i+1)%n;
+            if ((c0.closed || j != 0) && (boundaryDirection(mesh, c0.verts[i], c0.verts[j]) != -1 ||
+                                          boundaryDirection(mesh, cand[i], cand[j]) != 1)) return;
             cost += (mesh.vertices[c0.verts[i]].pos - mesh.vertices[cand[i]].pos).lengthSq();
         }
         if (cost < bestCost) { bestCost = cost; bestC1 = cand; }
@@ -1524,6 +1595,7 @@ OpResult bridgeSelectedEdges(Mesh& mesh, int segments) {
         testOrder(rev);
     }
 
+    if (bestCost == std::numeric_limits<float>::max()) return {false, 0, "Select aligned boundary chains"};
     // Build intermediate rings if segs > 1
     std::vector<std::vector<uint32_t>> rings(static_cast<size_t>(segs) + 1);
     rings[0] = c0.verts;
@@ -1576,6 +1648,7 @@ OpResult fillSelection(Mesh& mesh, SelectMode mode) {
             if (next == UINT32_MAX) break;
             cur = next;
         }
+        if (seen.size() != adj.size()) return {false, 0, "Select a single continuous boundary"};
     } else {
         std::vector<uint32_t> sel;
         for (uint32_t i = 0; i < static_cast<uint32_t>(mesh.vertices.size()); ++i) {
@@ -1601,6 +1674,13 @@ OpResult fillSelection(Mesh& mesh, SelectMode mode) {
     }
 
     if (ordered.size() < 3) return {false, 0, "Need at least 3 vertices to create a face"};
+    int dir = 0;
+    for (size_t i = 0; i < ordered.size(); ++i) {
+        int d = boundaryDirection(mesh, ordered[i], ordered[(i+1)%ordered.size()]);
+        if (d == 2 || (d && dir && d != dir)) return {false, 0, "Inconsistent boundary"};
+        if (d) dir = d;
+    }
+    if (dir == 1) std::reverse(ordered.begin(), ordered.end());
     mesh.addFace(ordered, 0, true);
     mesh.markTopologyDirty();
     mesh.recomputeNormals();
@@ -1885,6 +1965,11 @@ OpResult bisectMesh(
     if (mesh.faces.empty()) return {false, 0, "Empty mesh"};
     Vec3 pn = planeNormalIn.normalized({0, 1, 0});
     float pw = pn.dot(planePoint);
+    if (fillCap && clearInner != clearOuter && mesh.diagnose().watertight) {
+        const float side = clearInner ? 1.f : -1.f;
+        if (!trimClosedMesh(mesh, pn*side, pw*side)) return {false, 0, "Cannot cap this cut"};
+        return {true, 1, "Bisected and capped mesh"};
+    }
     constexpr float kPlaneEps = 1e-5f;
 
     std::vector<float> dists(mesh.vertices.size());
@@ -2147,7 +2232,8 @@ OpResult weldAllByDistance(Mesh& mesh, float weldDistance) {
     return {true, merged, "Welded vertices"};
 }
 
-OpResult mergeSelectedVertices(Mesh& mesh, float weldDistance) {
+OpResult mergeSelectedVertices(Mesh& original, float weldDistance) {
+    Mesh mesh = original;
     std::vector<uint32_t> sel;
     for (uint32_t i = 0; i < static_cast<uint32_t>(mesh.vertices.size()); ++i) {
         if (mesh.vertices[i].selected) sel.push_back(i);
@@ -2195,6 +2281,8 @@ OpResult mergeSelectedVertices(Mesh& mesh, float weldDistance) {
     }
 
     mesh.compact();
+    if (mesh.faces.empty()) return {false, 0, "Merge would remove the whole mesh"};
+    original = std::move(mesh);
     return {true, mergedCount, "Merged vertices"};
 }
 
@@ -2379,7 +2467,22 @@ OpResult recalculateNormalsOutside(Mesh& mesh) {
                 compVol += static_cast<double>(a.dot(b.cross(c))) / 6.0;
             }
         }
-        if (compVol < -1e-6) {
+        // A point on this shell is inside an odd number of other shells
+        // exactly when the shell bounds a cavity.
+        bool cavity = false;
+        if (component.size() < mesh.faces.size()) {
+            std::unordered_set<uint32_t> own(component.begin(), component.end());
+            Ray ray{mesh.vertices[mesh.faces[component.front()].verts.front()].pos,
+                    Vec3{1.f, 0.347983f, 0.736531f}.normalized()};
+            for (const auto& t : mesh.triangulate()) {
+                if (own.count(t.faceIndex)) continue;
+                float distance;
+                Vec3 hit;
+                if (rayTriangleIntersect(ray, mesh.vertices[t.v0].pos, mesh.vertices[t.v1].pos,
+                                         mesh.vertices[t.v2].pos, distance, hit)) cavity = !cavity;
+            }
+        }
+        if (cavity ? compVol > 0 : compVol < 0) {
             for (uint32_t fi : component) {
                 std::reverse(mesh.faces[fi].verts.begin(), mesh.faces[fi].verts.end());
             }

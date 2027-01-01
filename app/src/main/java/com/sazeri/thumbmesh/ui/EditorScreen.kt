@@ -209,7 +209,10 @@ fun EditorScreen(
             when (event) {
                 Lifecycle.Event.ON_RESUME -> glView?.onResume()
                 Lifecycle.Event.ON_PAUSE -> {
-                    glView?.queueEvent { repo.saveCurrent(currentFileName) }
+                    scope.launch {
+                        if (!withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { repo.saveCurrent(currentFileName) })
+                            toast("Save failed. Keep this document open.")
+                    }
                     glView?.onPause()
                 }
                 else -> Unit
@@ -219,11 +222,13 @@ fun EditorScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Debounced auto-save after geometry edits (crash-safe atomic write!)
-    LaunchedEffect(summary.totalTriangles, summary.totalVertices, summary.objects.size, summary.activeModifiers.size) {
-        if (summary.objects.isNotEmpty() && currentFileName.isNotBlank()) {
-            delay(4000)
-            glView?.queueEvent { repo.saveCurrent(currentFileName) }
+    var savedRevision by remember(currentFileName) { mutableStateOf(summary.revision) }
+    LaunchedEffect(currentFileName, summary.revision) {
+        if (savedRevision != summary.revision) {
+            delay(1500)
+            if (withContext(Dispatchers.IO) { repo.saveCurrent(currentFileName) }) {
+                savedRevision = summary.revision
+            } else toast("Autosave failed. Save again before closing.")
         }
     }
 
@@ -374,7 +379,7 @@ fun EditorScreen(
                 showBackfaces = showBackfaces,
                 onOpenGallery = {
                     cancelModalOp()
-                    runGL(onUiDone = { onOpenGallery() }) { repo.saveCurrent(currentFileName) }
+                    runGL(refreshSummary = false, onUiDone = onOpenGallery) {}
                 },
                 onUndo = {
                     cancelModalOp()
@@ -435,9 +440,9 @@ fun EditorScreen(
                 },
                 onImportModel = onImportModel,
                 onSave = {
-                    var ok = false
-                    runGL(refreshSummary = false, onUiDone = { toast(if (ok) "Saved locally" else "Save failed") }) {
-                        ok = repo.saveCurrent(currentFileName)
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { repo.saveCurrent(currentFileName) }
+                        toast(if (ok) "Committed edits saved" else "Save failed")
                     }
                 }
             )

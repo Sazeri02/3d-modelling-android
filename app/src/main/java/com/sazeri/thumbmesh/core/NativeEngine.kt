@@ -141,6 +141,7 @@ object NativeEngine {
     // Summary & File I/O
     external fun nativeGetSceneSummary(): String
     external fun nativeSaveProject(path: String): Boolean
+    external fun nativeCopyDocument(source: String, destination: String, title: String): Boolean
     external fun nativeLoadProject(path: String): Boolean
     external fun nativeExportGLB(path: String): Boolean
     external fun nativeExportOBJ(path: String): Boolean

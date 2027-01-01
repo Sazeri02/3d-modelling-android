@@ -11,70 +11,132 @@ class ProjectRepository(private val context: Context) {
     private val projectsDir: File = File(context.filesDir, "projects").apply { mkdirs() }
     private val exportsDir: File = File(context.cacheDir, "exports").apply { mkdirs() }
 
-    fun listProjects(): List<ProjectMeta> {
-        return projectsDir.listFiles { f -> f.isFile && f.extension == "tmesh" }
-            ?.sortedByDescending { it.lastModified() }
-            ?.map { f ->
-                ProjectMeta(
-                    fileName = f.name,
-                    title = f.nameWithoutExtension.replace('_', ' '),
-                    lastModifiedMs = f.lastModified(),
-                    sizeBytes = f.length()
-                )
-            } ?: emptyList()
+    private val owner = Any()
+    private val trash = File(context.filesDir, "trash")
+    private val backup = File(context.filesDir, "previous")
+
+    private fun meta(f: File): ProjectMeta? {
+        // Read only the length-prefixed UTF-8 title, including legacy names which lost their suffix.
+        val title = runCatching {
+            java.io.DataInputStream(f.inputStream().buffered()).use { stream ->
+                fun word() = Integer.reverseBytes(stream.readInt())
+                require(stream.readInt() == 0x544d5348)
+                if (word() == 3) {
+                    word()
+                    require(stream.readInt() == 0x544d5348 && word() == 2)
+                }
+                val length = word()
+                require(length in 0..65536)
+                String(ByteArray(length).also(stream::readFully), Charsets.UTF_8)
+            }
+        }.getOrNull()
+        if (title == null && f.extension != "tmesh") return null
+        return ProjectMeta(f.name, title?.takeIf { it.isNotBlank() } ?: f.nameWithoutExtension.replace('_', ' '),
+            f.lastModified(), f.length())
     }
 
-    fun projectFile(fileName: String): File = File(projectsDir, sanitizeFileName(fileName))
+    fun listProjects(): List<ProjectMeta> = projectsDir.listFiles().orEmpty()
+        .filter { it.isFile && (it.extension == "tmesh" || it.name.length <= 48) && it.extension !in setOf("hist", "tmp") }
+        .sortedByDescending { it.lastModified() }.mapNotNull(::meta)
 
-    fun createNewFileName(title: String): String {
-        val base = sanitizeFileName(title).ifBlank { "Untitled" }.removeSuffix(".tmesh")
-        var candidate = "$base.tmesh"
-        var idx = 2
-        while (File(projectsDir, candidate).exists()) {
-            candidate = "${base}_$idx.tmesh"
-            idx++
+    fun projectFile(fileName: String): File {
+        require(fileName.isNotBlank() && File(fileName).name == fileName && fileName !in listOf(".", ".."))
+        return File(projectsDir, fileName)
+    }
+
+    // Display names live in the document, never in the storage key.
+    @Suppress("UNUSED_PARAMETER")
+    fun createNewFileName(title: String): String = java.util.UUID.randomUUID().toString() + ".tmesh"
+
+    fun createProject(title: String, template: Int): String? = synchronized(documents) {
+        val name = createNewFileName(title)
+        NativeEngine.nativeNewTemplate(template, title)
+        activeOwner = owner
+        activeFile = name
+        if (saveCurrent(name)) name else {
+            activeFile = null
+            null
         }
-        return candidate
     }
 
-    fun saveCurrent(fileName: String): Boolean {
+    private fun preserve(file: File): Boolean {
+        if (!file.isFile) return true
+        return runCatching {
+            backup.mkdirs()
+            // A hard link pins the previous inode across atomic rename without copying its contents.
+            val link = File(backup, file.name + ".next")
+            java.nio.file.Files.deleteIfExists(link.toPath())
+            java.nio.file.Files.createLink(link.toPath(), file.toPath())
+            java.nio.file.Files.move(link.toPath(), File(backup, file.name).toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun saveCurrent(fileName: String): Boolean = synchronized(documents) {
+        if (activeOwner !== owner || activeFile != fileName) return false
         val file = projectFile(fileName)
-        return NativeEngine.nativeSaveProject(file.absolutePath)
+        preserve(file) && NativeEngine.nativeSaveProject(file.absolutePath)
     }
 
-    fun loadProject(fileName: String): Boolean {
+    fun loadProject(fileName: String): Boolean = synchronized(documents) {
         val file = projectFile(fileName)
-        return file.exists() && NativeEngine.nativeLoadProject(file.absolutePath)
+        if (!file.isFile || !NativeEngine.nativeLoadProject(file.absolutePath)) return false
+        activeOwner = owner
+        activeFile = fileName
+        true
     }
 
-    fun renameProject(oldFileName: String, newTitle: String): ProjectMeta? {
-        val src = projectFile(oldFileName)
-        if (!src.exists()) return null
-        val newName = createNewFileName(newTitle)
-        val dst = projectFile(newName)
-        if (!src.renameTo(dst)) return null
-        val oldHist = File(src.absolutePath + ".hist")
-        if (oldHist.exists()) oldHist.renameTo(File(dst.absolutePath + ".hist"))
-        return ProjectMeta(dst.name, dst.nameWithoutExtension.replace('_', ' '), dst.lastModified(), dst.length())
+    fun recover(fileName: String): String? = synchronized(documents) {
+        val previous = File(backup, projectFile(fileName).name)
+        val title = meta(previous)?.title ?: return null
+        val dest = projectFile(createNewFileName(title))
+        if (NativeEngine.nativeCopyDocument(previous.path, dest.path, "$title Recovered") &&
+            loadProject(dest.name)) dest.name else null
     }
 
-    fun duplicateProject(fileName: String): ProjectMeta? {
+    fun importInto(fileName: String, staged: File): Boolean = synchronized(documents) {
+        activeOwner === owner && activeFile == fileName &&
+            NativeEngine.nativeImportModel(staged.absolutePath, append = true)
+    }
+
+    fun renameProject(oldFileName: String, newTitle: String): ProjectMeta? = synchronized(documents) {
+        val file = projectFile(oldFileName)
+        if (!file.exists() || newTitle.isBlank() || !preserve(file)) return null
+        if (!NativeEngine.nativeCopyDocument(file.absolutePath, file.absolutePath, newTitle)) return null
+        if (activeOwner === owner && activeFile == oldFileName) NativeEngine.nativeRenameProject(newTitle)
+        meta(file)
+    }
+
+    fun duplicateProject(fileName: String): ProjectMeta? = synchronized(documents) {
         val src = projectFile(fileName)
-        if (!src.exists()) return null
-        val newName = createNewFileName("${src.nameWithoutExtension} Copy")
-        val dst = projectFile(newName)
-        runCatching {
-            src.copyTo(dst, overwrite = true)
-            val srcHist = File(src.absolutePath + ".hist")
-            if (srcHist.exists()) srcHist.copyTo(File(dst.absolutePath + ".hist"), overwrite = true)
-        }.onFailure { return null }
-        return ProjectMeta(dst.name, dst.nameWithoutExtension.replace('_', ' '), dst.lastModified(), dst.length())
+        val title = (meta(src)?.title ?: return null) + " Copy"
+        val dst = projectFile(createNewFileName(title))
+        if (NativeEngine.nativeCopyDocument(src.path, dst.path, title)) meta(dst) else null
     }
 
-    fun deleteProject(fileName: String): Boolean {
-        val f = projectFile(fileName)
-        File(f.absolutePath + ".hist").delete()
-        return f.delete()
+    private fun movePair(from: File, to: File): Boolean {
+        if (!from.isFile || to.exists()) return false
+        val old = File(from.path + ".hist")
+        val new = File(to.path + ".hist")
+        if (old.exists() && (new.exists() || !old.renameTo(new))) return false
+        if (from.renameTo(to)) return true
+        if (new.exists()) new.renameTo(old)
+        return false
+    }
+
+    fun deleteProject(fileName: String): Boolean = synchronized(documents) {
+        trash.mkdirs()
+        if (!movePair(projectFile(fileName), File(trash, fileName))) return false
+        File(trash, fileName).setLastModified(System.currentTimeMillis())
+        if (activeFile == fileName) activeFile = null
+        true
+    }
+
+    fun restoreLastDeleted(): Boolean = synchronized(documents) {
+        val file = trash.listFiles()?.filter { it.isFile && it.extension != "hist" }
+            ?.maxByOrNull { it.lastModified() } ?: return false
+        movePair(file, projectFile(file.name))
     }
 
     /**
@@ -89,8 +151,9 @@ class ProjectRepository(private val context: Context) {
             }
         }
         val rawName = displayName ?: uri.lastPathSegment ?: "import_model.glb"
-        val safeName = sanitizeFileName(rawName).ifBlank { "import_model.glb" }
-        val target = File(context.cacheDir, "import_$safeName")
+        val suffix = rawName.substringAfterLast('.', "").lowercase()
+        if (suffix !in setOf("obj", "stl", "glb", "gltf", "tmesh")) return null
+        val target = runCatching { File.createTempFile("import_", ".$suffix", context.cacheDir) }.getOrNull() ?: return null
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { out -> input.copyTo(out) }
@@ -165,6 +228,10 @@ class ProjectRepository(private val context: Context) {
     }
 
     companion object {
+        private val documents = Any()
+        private var activeOwner: Any? = null
+        private var activeFile: String? = null
+
         fun sanitizeFileName(raw: String): String {
             return raw.trim()
                 .replace('/', ' ')

@@ -62,6 +62,8 @@ private val kTemplates = listOf(
 @Composable
 fun GalleryScreen(
     projects: List<ProjectMeta>,
+    hasActive: Boolean,
+    onRestore: () -> Unit,
     onCreateNew: (title: String, templateId: Int) -> Unit,
     onOpenProject: (ProjectMeta) -> Unit,
     onRenameProject: (ProjectMeta, String) -> Unit,
@@ -73,11 +75,12 @@ fun GalleryScreen(
     var showNewDialog by remember { mutableStateOf(false) }
     var newTitle by remember { mutableStateOf("Stylized Prop") }
     var selectedTemplate by remember { mutableIntStateOf(0) }
+    var deleting by remember { mutableStateOf<ProjectMeta?>(null) }
     var renameTarget by remember { mutableStateOf<ProjectMeta?>(null) }
     var renameTitle by remember { mutableStateOf("") }
     val dateFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(StudioColors.BgDeep)
@@ -85,12 +88,14 @@ fun GalleryScreen(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("ThumbMesh Studio", color = StudioColors.TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
                 Text("Pro Mobile 3D Modeler · GLB / glTF / OBJ / STL", color = StudioColors.TextMuted, fontSize = 12.sp)
             }
-            TextButton(onClick = onReturnToEditor) {
+            TextButton(onClick = onRestore) { Text("Restore last") }
+            TextButton(enabled = hasActive, onClick = onReturnToEditor) {
                 Text("Canvas", color = StudioColors.AccentCyan, fontWeight = FontWeight.Bold)
             }
         }
@@ -106,13 +111,14 @@ fun GalleryScreen(
                 Text(" New Project", fontWeight = FontWeight.Bold)
             }
             Button(
+                enabled = hasActive,
                 onClick = onImportModel,
                 modifier = Modifier.height(48.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = StudioColors.SurfaceElevated)
             ) {
                 Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = StudioColors.AccentAmber)
-                Text(" Import", color = StudioColors.TextPrimary)
+                Text(" Append", color = StudioColors.TextPrimary)
             }
         }
 
@@ -141,11 +147,12 @@ fun GalleryScreen(
         Spacer(modifier = Modifier.height(2.dp))
         Text("Local Projects (${projects.size})", color = StudioColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
 
+        }
         if (projects.isEmpty()) {
+            item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
                     .clip(RoundedCornerShape(18.dp))
                     .background(StudioColors.SurfaceGlass)
                     .border(1.dp, StudioColors.BorderSubtle, RoundedCornerShape(18.dp)),
@@ -157,11 +164,8 @@ fun GalleryScreen(
                     Text("Pick a Quick Start template or tap New Project.", color = StudioColors.TextMuted, fontSize = 12.sp)
                 }
             }
+            }
         } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
                 items(projects, key = { it.fileName }) { proj ->
                     Row(
                         modifier = Modifier
@@ -182,19 +186,29 @@ fun GalleryScreen(
                                 fontSize = 11.sp
                             )
                         }
-                        IconButton(onClick = { renameTarget = proj; renameTitle = proj.title }, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = { renameTarget = proj; renameTitle = proj.title }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Rename", tint = StudioColors.TextMuted, modifier = Modifier.size(17.dp))
                         }
-                        IconButton(onClick = { onDuplicateProject(proj) }, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = { onDuplicateProject(proj) }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate", tint = StudioColors.TextPrimary, modifier = Modifier.size(17.dp))
                         }
-                        IconButton(onClick = { onDeleteProject(proj) }, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = { deleting = proj }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioColors.AccentRed, modifier = Modifier.size(17.dp))
                         }
                     }
                 }
-            }
         }
+    }
+
+    deleting?.let { project ->
+        AlertDialog(onDismissRequest = { deleting = null },
+            title = { Text("Move to trash?") },
+            text = { Text(project.title) },
+            confirmButton = { TextButton(onClick = {
+                deleting = null
+                onDeleteProject(project)
+            }) { Text("Move to trash") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } })
     }
 
     if (showNewDialog) {

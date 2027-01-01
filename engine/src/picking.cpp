@@ -21,26 +21,92 @@ bool pointInRect(const Vec2& p, const Vec2& rMin, const Vec2& rMax) {
     return p.x >= rMin.x && p.x <= rMax.x && p.y >= rMin.y && p.y <= rMax.y;
 }
 
-// Compute nearest ray-hit depth on active base mesh for backface/occlusion filtering.
-float rayDepthOnMesh(const Ray& worldRay, const Mesh& mesh, const Mat4& world) {
-    AABB wb = mesh.bounds().transformed(world);
-    float tMin = 0.0f, tMax = 0.0f;
-    if (!wb.intersectsRay(worldRay, tMin, tMax)) return std::numeric_limits<float>::max();
+} // namespace
 
-    Mat4 invW = world.inverse();
-    Ray localRay{invW.transformPoint(worldRay.origin), invW.transformVector(worldRay.dir).normalized()};
-    auto tris = mesh.triangulate();
-    float best = std::numeric_limits<float>::max();
-    for (const auto& tri : tris) {
-        float t = 0.0f; Vec3 hitL;
-        if (rayTriangleIntersect(localRay, mesh.vertices[tri.v0].pos, mesh.vertices[tri.v1].pos, mesh.vertices[tri.v2].pos, t, hitL)) {
-            float wd = (world.transformPoint(hitL) - worldRay.origin).length();
-            if (wd < best) best = wd;
+// Local-space BVH. Own triangle coordinates so that a copied Scene has no
+// dangling mesh reference. Object motion changes the ray, not the index.
+class PickIndex {
+    struct Triangle { Vec3 a,b,c; AABB box; };
+    struct Node { AABB box; size_t first,end,left=0,right=0; };
+    std::vector<Triangle> triangles;
+    std::vector<Node> nodes;
+
+    size_t build(size_t first, size_t end) {
+        const auto id = nodes.size();
+        Node n{{},first,end};
+        nodes.push_back(n);
+        for (auto i=first; i<end; ++i) n.box.expand(triangles[i].box);
+        if (end-first > 8) {
+            Vec3 len = n.box.size();
+            int axis = len.x >= len.y && len.x >= len.z ? 0 : len.y >= len.z ? 1 : 2;
+            size_t mid = first + (end-first)/2;
+            std::nth_element(triangles.begin()+first, triangles.begin()+mid, triangles.begin()+end,
+                [axis](const Triangle& a, const Triangle& b) { return a.box.center()[axis] < b.box.center()[axis]; });
+            n.left = build(first,mid);
+            n.right = build(mid,end);
+        }
+        nodes[id] = n;
+        return id;
+    }
+
+    bool blocks(size_t id, const Ray& r, float distance) const {
+        const auto& n = nodes[id];
+        float lo,hi;
+        if (!n.box.intersectsRay(r,lo,hi) || lo >= distance) return false;
+        if (n.left) return blocks(n.left,r,distance) || blocks(n.right,r,distance);
+        for (auto i=n.first; i<n.end; ++i) {
+            const auto& tri = triangles[i];
+            float t;
+            Vec3 hit;
+            if (rayTriangleIntersect(r,tri.a,tri.b,tri.c,t,hit) && t < distance) return true;
+        }
+        return false;
+    }
+
+public:
+    explicit PickIndex(const Mesh& mesh) {
+        auto faces = mesh.triangulate();
+        triangles.reserve(faces.size());
+        for (const auto& t : faces) {
+            Triangle tri{mesh.vertices[t.v0].pos,mesh.vertices[t.v1].pos,mesh.vertices[t.v2].pos,{}};
+            tri.box.expand(tri.a);
+            tri.box.expand(tri.b);
+            tri.box.expand(tri.c);
+            triangles.push_back(tri);
+        }
+        build(0,triangles.size());
+    }
+
+    bool blocks(const Vec3& from, const Vec3& point) const {
+        Vec3 d = point-from;
+        float tolerance = 2e-6f * std::max(1.f,d.length());
+        return blocks(0,{from,d.normalized()},d.length()-tolerance);
+    }
+};
+
+namespace {
+struct Visibility {
+    struct Instance { Mat4 inverse; std::shared_ptr<const PickIndex> index; };
+    std::vector<Instance> instances;
+    Visibility(const Scene& scene, bool through) {
+        if (through) return;
+        for (const auto& obj : scene.objects) {
+            if (!obj.visible) continue;
+            const auto& mesh = scene.ensureEvaluated(obj.id);
+            if (!obj.pickIndex || obj.pickVersion != obj.evalVersion) {
+                obj.pickIndex = std::make_shared<PickIndex>(mesh);
+                obj.pickVersion = obj.evalVersion;
+            }
+            instances.push_back({scene.worldMatrix(obj.id).inverse(), obj.pickIndex});
         }
     }
-    return best;
-}
-
+    bool visible(const Ray& ray, const Vec3& point) const {
+        for (const auto& entry : instances)
+            if (entry.index->blocks(entry.inverse.transformPoint(ray.origin),
+                                    entry.inverse.transformPoint(point))) return false;
+        return true;
+    }
+};
 } // namespace
 
 PickResult pickScene(
@@ -66,18 +132,10 @@ PickResult pickScene(
                 Mat4 mvp = viewProj * world;
                 const Mesh& mesh = active->baseMesh;
 
-                float surfaceDist = allowOccluded ? std::numeric_limits<float>::max()
-                                                  : rayDepthOnMesh(ray, mesh, world);
-                // Check if candidate point is occluded behind front surface along its own ray
-                auto isVisiblePoint = [&](const Vec3& worldPt, const Vec2& sp) -> bool {
-                    if (allowOccluded) return true;
-                    Ray ptRay = unprojectRay(sp, viewWidth, viewHeight, vpInv);
-                    float ptDist = (worldPt - ptRay.origin).length();
-                    float hitDist = rayDepthOnMesh(ptRay, mesh, world);
-                    // Allow small tolerance so vertices right on silhouette/corners always pass
-                    return ptDist <= hitDist + 0.08f;
+                Visibility visibility(scene, allowOccluded);
+                auto isVisiblePoint = [&](const Vec3& worldPt, const Vec2& sp) {
+                    return allowOccluded || visibility.visible(unprojectRay(sp,viewWidth,viewHeight,vpInv),worldPt);
                 };
-                (void)surfaceDist;
 
                 if (mode == SelectMode::Vertex) {
                     float bestScreenDist = thumbRadiusPx;
@@ -136,11 +194,13 @@ PickResult pickScene(
         }
     }
 
+    if (mode == SelectMode::Vertex || mode == SelectMode::Edge) return best;
+
     // 2. Ray-triangle picking with per-object AABB early-out.
     float bestT = std::numeric_limits<float>::max();
 
     auto testObject = [&](const SceneObject& obj, const Mesh& mesh, SelectMode reportType) {
-        if (!obj.visible || obj.locked || mesh.faces.empty()) return;
+        if (!obj.visible || mesh.faces.empty()) return;
         Mat4 world = scene.worldMatrix(obj.id);
         AABB worldBox = mesh.bounds().transformed(world);
         float tMin = 0.0f, tMax = 0.0f;
@@ -157,7 +217,7 @@ PickResult pickScene(
                 float worldDist = (hitWorld - ray.origin).length();
                 if (worldDist < bestT) {
                     bestT = worldDist;
-                    best.hit = true;
+                    best.hit = !obj.locked;
                     best.objectId = obj.id;
                     best.elementType = reportType;
                     // Map evaluated modifier face back to base-mesh sourceFaceId when in Face mode!
@@ -173,13 +233,6 @@ PickResult pickScene(
             }
         }
     };
-
-    if (mode == SelectMode::Face) {
-        if (const SceneObject* active = scene.activeObject()) {
-            testObject(*active, active->baseMesh, SelectMode::Face);
-        }
-        if (best.hit) return best;
-    }
 
     for (const auto& obj : scene.objects) {
         testObject(obj, scene.ensureEvaluated(obj.id), mode == SelectMode::Object ? SelectMode::Object : SelectMode::Face);
@@ -197,7 +250,7 @@ uint32_t pickBoxSelection(
     const Mat4& viewProj,
     SelectMode mode,
     SelectAction action,
-    bool /*allowOccluded*/
+    bool allowOccluded
 ) {
     Vec2 rMin{std::min(cornerA.x, cornerB.x), std::min(cornerA.y, cornerB.y)};
     Vec2 rMax{std::max(cornerA.x, cornerB.x), std::max(cornerA.y, cornerB.y)};
@@ -219,7 +272,13 @@ uint32_t pickBoxSelection(
     SceneObject* active = scene.activeObject();
     if (!active || !active->visible || active->locked) return 0;
     Mesh& mesh = active->baseMesh;
-    Mat4 mvp = viewProj * scene.worldMatrix(active->id);
+    Mat4 world = scene.worldMatrix(active->id);
+    Mat4 mvp = viewProj * world;
+    const Mat4 inverse = viewProj.inverse();
+    Visibility visibility(scene, allowOccluded);
+    auto visible = [&](const Vec3& point, const Vec2& pixel) {
+        return allowOccluded || visibility.visible(unprojectRay(pixel,viewWidth,viewHeight,inverse),world.transformPoint(point));
+    };
 
     if (action == SelectAction::Replace) mesh.clearSelection();
 
@@ -238,7 +297,7 @@ uint32_t pickBoxSelection(
     if (mode == SelectMode::Vertex) {
         for (auto& v : mesh.vertices) {
             Vec2 sp; float d = 0.0f;
-            if (projectToScreen(v.pos, mvp, viewWidth, viewHeight, sp, d) && pointInRect(sp, rMin, rMax)) {
+            if (projectToScreen(v.pos, mvp, viewWidth, viewHeight, sp, d) && pointInRect(sp, rMin, rMax) && visible(v.pos,sp)) {
                 v.selected = applyBool(v.selected, true);
                 ++affected;
             }
@@ -253,6 +312,8 @@ uint32_t pickBoxSelection(
             if (!ok0 || !ok1) continue;
             Vec2 mid = (s0 + s1) * 0.5f;
             if (pointInRect(s0, rMin, rMax) || pointInRect(s1, rMin, rMax) || pointInRect(mid, rMin, rMax)) {
+                const Vec3 midpoint = (mesh.vertices[e.v0].pos + mesh.vertices[e.v1].pos) * .5f;
+                if (!visible(midpoint,mid)) continue;
                 bool cur = mesh.isEdgeSelected(e.v0, e.v1);
                 mesh.setEdgeSelected(e.v0, e.v1, applyBool(cur, true));
                 ++affected;
@@ -262,7 +323,7 @@ uint32_t pickBoxSelection(
         for (uint32_t fi = 0; fi < static_cast<uint32_t>(mesh.faces.size()); ++fi) {
             Vec3 fc = mesh.computeFaceCenter(fi);
             Vec2 sp; float d = 0.0f;
-            if (projectToScreen(fc, mvp, viewWidth, viewHeight, sp, d) && pointInRect(sp, rMin, rMax)) {
+            if (projectToScreen(fc, mvp, viewWidth, viewHeight, sp, d) && pointInRect(sp, rMin, rMax) && visible(fc,sp)) {
                 mesh.faces[fi].selected = applyBool(mesh.faces[fi].selected, true);
                 ++affected;
             }

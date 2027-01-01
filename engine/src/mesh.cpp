@@ -22,8 +22,10 @@ bool isQuadConvexIn2D(const Vec2& p0, const Vec2& p1, const Vec2& p2, const Vec2
     float c1 = (p2 - p1).cross(p3 - p2);
     float c2 = (p3 - p2).cross(p0 - p3);
     float c3 = (p0 - p3).cross(p1 - p0);
-    bool allPos = (c0 >= -1e-6f && c1 >= -1e-6f && c2 >= -1e-6f && c3 >= -1e-6f);
-    bool allNeg = (c0 <= 1e-6f && c1 <= 1e-6f && c2 <= 1e-6f && c3 <= 1e-6f);
+    // Collinear corners from split edges must survive triangulation.
+    float eps = std::max({std::fabs(c0),std::fabs(c1),std::fabs(c2),std::fabs(c3)}) * 1e-5f;
+    bool allPos = c0 > eps && c1 > eps && c2 > eps && c3 > eps;
+    bool allNeg = c0 < -eps && c1 < -eps && c2 < -eps && c3 < -eps;
     return allPos || allNeg;
 }
 
@@ -161,7 +163,7 @@ Vec3 Mesh::computeFaceNormal(uint32_t faceIdx) const {
         n.y += (curr.z - next.z) * (curr.x + next.x);
         n.z += (curr.x - next.x) * (curr.y + next.y);
     }
-    return n.normalized({0.0f, 1.0f, 0.0f});
+    return n.lengthSq() > 0 ? n / n.length() : Vec3{0,1,0};
 }
 
 Vec3 Mesh::computeFaceCenter(uint32_t faceIdx) const {
@@ -286,6 +288,15 @@ std::vector<RenderTriangle> Mesh::triangulate() const {
             pts.push_back({vertices[vi].pos.dot(t1), vertices[vi].pos.dot(t2)});
         }
 
+        // Evaluate ear predicates in a translated, unit-size frame.
+        const Vec2 origin = pts.front();
+        float extent = 0;
+        for (auto& point : pts) {
+            point = point - origin;
+            extent = std::max(extent, point.length());
+        }
+        if (extent > 0) for (auto& point : pts) point = point / extent;
+
         auto polyArea = [&]() {
             float a = 0.0f;
             for (size_t i = 0; i < pts.size(); ++i) {
@@ -307,6 +318,10 @@ std::vector<RenderTriangle> Mesh::triangulate() const {
                 Vec2 a = pts[prev], b = pts[i], c = pts[next];
                 float cross = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) * orient;
                 if (cross <= 1e-7f) continue;
+                if (m == 4) {
+                    const Vec2& last = pts[(i+2)%4];
+                    if ((last-c).cross(a-c)*orient <= 1e-7f) continue;
+                }
 
                 bool contains = false;
                 for (size_t j = 0; j < m; ++j) {
@@ -660,6 +675,7 @@ bool Mesh::isValid() const {
 
 MeshDiagnostics Mesh::diagnose() const {
     MeshDiagnostics d;
+    d.valid = !evaluationFailed;
     d.vertexCount = static_cast<uint32_t>(vertices.size());
     d.faceCount = static_cast<uint32_t>(faces.size());
 
@@ -691,8 +707,7 @@ MeshDiagnostics Mesh::diagnose() const {
             continue;
         }
         float area = computeFaceArea(fi);
-        d.surfaceArea += area;
-        if (area < 1e-8f) ++d.degenerateFaceCount;
+        if (!(area > 0)) ++d.degenerateFaceCount;
         d.triangleCount += static_cast<uint32_t>(fv.size() - 2);
         if (fv.size() == 4) ++d.quadCount;
         else if (fv.size() > 4) ++d.ngonCount;
@@ -700,15 +715,55 @@ MeshDiagnostics Mesh::diagnose() const {
 
     ensureTopology();
     d.edgeCount = static_cast<uint32_t>(edgesCache_.size());
-    for (const auto& e : edgesCache_) {
+    std::vector<int> direction(edgesCache_.size());
+    for (const auto& f : faces) {
+        for (size_t i=0; i<f.verts.size(); ++i) {
+            auto a=f.verts[i], b=f.verts[(i+1)%f.verts.size()];
+            auto it = edgeMapCache_.find(EdgeKey(a,b));
+            if (it != edgeMapCache_.end()) direction[it->second] += a < b ? 1 : -1;
+        }
+    }
+    for (size_t i=0; i<edgesCache_.size(); ++i) {
+        const auto& e = edgesCache_[i];
         if (e.faces.size() == 1) ++d.boundaryEdgeCount;
-        else if (e.faces.size() > 2) ++d.nonManifoldEdgeCount;
+        else if (e.faces.size() > 2 || direction[i] != 0) ++d.nonManifoldEdgeCount;
     }
 
-    d.manifold = (d.nonManifoldEdgeCount == 0 && d.degenerateFaceCount == 0 && d.valid);
+    // Two closed fans touching only at a vertex are not a manifold.
+    std::vector<uint32_t> visited(faces.size(),UINT32_MAX), queue;
+    for (uint32_t vi=0; vi<vertices.size(); ++vi) {
+        const auto& incident = vertexFacesCache_[vi];
+        if (incident.empty()) continue;
+        queue.assign(1,incident.front());
+        visited[incident.front()] = vi;
+        for (size_t i=0; i<queue.size(); ++i) {
+            for (auto edge : vertexEdgesCache_[vi]) {
+                const auto& pair = edgesCache_[edge].faces;
+                if (pair.size()!=2 || (pair[0]!=queue[i] && pair[1]!=queue[i])) continue;
+                auto other = pair[0]==queue[i] ? pair[1] : pair[0];
+                if (visited[other] != vi) {
+                    visited[other] = vi;
+                    queue.push_back(other);
+                }
+            }
+        }
+        if (queue.size() != incident.size()) ++d.nonManifoldVertexCount;
+    }
+    double area = 0, volume = 0;
+    auto triangles = triangulate();
+    if (triangles.size() != d.triangleCount) d.valid = false;
+    for (const auto& t : triangles) {
+        const Vec3 a=vertices[t.v0].pos, b=vertices[t.v1].pos, c=vertices[t.v2].pos;
+        Vec3 normal=(b-a).cross(c-a);
+        if (!(normal.lengthSq()>0)) ++d.degenerateFaceCount;
+        area += normal.length() * .5;
+        volume += a.dot(normal) / 6.0;
+    }
+    d.surfaceArea = float(area);
+    d.manifold = (d.nonManifoldVertexCount == 0 && d.nonManifoldEdgeCount == 0 && d.degenerateFaceCount == 0 && d.valid);
     d.watertight = (d.manifold && d.boundaryEdgeCount == 0 && d.faceCount >= 4);
     d.eulerCharacteristic = static_cast<int32_t>(d.vertexCount) - static_cast<int32_t>(d.edgeCount) + static_cast<int32_t>(d.faceCount);
-    d.signedVolume = d.valid ? signedVolume() : 0.0f;
+    d.signedVolume = d.valid ? float(volume) : 0.0f;
     return d;
 }
 
@@ -728,9 +783,10 @@ uint32_t Mesh::repair() {
 }
 
 float Mesh::surfaceArea() const {
-    double total = 0.0;
-    for (uint32_t fi = 0; fi < static_cast<uint32_t>(faces.size()); ++fi) {
-        total += static_cast<double>(computeFaceArea(fi));
+    double total = 0;
+    for (const auto& t : triangulate()) {
+        auto a=vertices[t.v0].pos;
+        total += (vertices[t.v1].pos-a).cross(vertices[t.v2].pos-a).length()*.5;
     }
     return static_cast<float>(total);
 }

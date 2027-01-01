@@ -1,0 +1,1 @@
+Manifold 3.3.2 by The Manifold Authors. Apache-2.0. https://github.com/elalish/manifold/releases/tag/v3.3.2
