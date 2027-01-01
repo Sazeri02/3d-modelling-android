@@ -144,6 +144,28 @@ class DocumentTest {
         assertEquals(52f, N.getSummary().diagnostics.surfaceArea, .001f)
     }
 
+    @Test fun submillimetreBevelSurvivesReopenAndRefusesInvalidWidths() {
+        val file = requireNotNull(repo.createProject("Small bevel", 0))
+        val id = N.nativeAddModifier(ModifierType.Bevel.code)
+        assertTrue(id > 0)
+        fun update(width: Float) = N.nativeUpdateModifierParams(
+            id, 1, 0, width, 0.5f, 30f, false, false, false
+        )
+        val width = requireNotNull("0.3 mm".modelValue(Quantity.Length))
+        assertTrue(update(width))
+        val revision = N.nativeDocumentRevision()
+        assertFalse(update(0f))
+        assertFalse(update(0.41f))
+        assertEquals(revision, N.nativeDocumentRevision())
+        assertTrue(repo.saveCurrent(file))
+        assertTrue(repo.loadProject(file))
+        val result = N.getSummary()
+        assertEquals(0.0003f, result.activeModifiers.single().floatA, 1e-8f)
+        assertFalse(result.evaluationFailed)
+        assertTrue(result.totalTriangles > 12)
+        assertTrue(result.diagnostics.watertight)
+    }
+
     @Test fun pivotSurvivesSaveAndUndo() {
         val file = requireNotNull(repo.createProject("Pivot", 0))
         assertTrue(N.nativeSetPivotPoint(-1.25f, 2f, 3f))

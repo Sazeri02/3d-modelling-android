@@ -37,3 +37,13 @@ fun String.modelValue(quantity: Quantity = Quantity.Scalar): Float? {
 
 fun String.numberFromReadout(): String =
     decimalPattern.find(normalizedNumber())?.value.orEmpty()
+
+/** Display the same native-unit value that reopening the numeric editor will read. */
+fun Float.modelReadout(locale: java.util.Locale = java.util.Locale.getDefault()): String {
+    if (!isFinite()) return ""
+    val decimal = java.math.BigDecimal(toString()).stripTrailingZeros()
+    return java.text.NumberFormat.getNumberInstance(locale).apply {
+        isGroupingUsed = false
+        maximumFractionDigits = decimal.scale().coerceAtLeast(0)
+    }.format(decimal)
+}

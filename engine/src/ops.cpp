@@ -560,11 +560,24 @@ OpResult insetFaces(Mesh& mesh, float thickness, float depth, bool individual) {
     return {true, static_cast<uint32_t>(selFaces.size()), "Inset face region"};
 }
 
+static bool safeBevel(const Mesh& original, const Mesh& mesh) {
+    for (const auto& t : mesh.triangulate()) {
+        Vec3 a = mesh.vertices[t.v0].pos;
+        Vec3 ab = mesh.vertices[t.v1].pos - a, ac = mesh.vertices[t.v2].pos - a;
+        float areaSquared = ab.cross(ac).lengthSq();
+        if (!std::isfinite(areaSquared) ||
+            areaSquared <= std::max(1e-20f, ab.lengthSq()*ac.lengthSq()*1e-14f)) return false;
+    }
+    return !original.diagnose().watertight || mesh.diagnose().watertight;
+}
+
 OpResult bevelEdges(Mesh& original, float width, int segments, float profile) {
+    if (!(width > 0 && width <= 0.45f) || !std::isfinite(profile))
+        return {false, 0, "Invalid bevel width or profile"};
     Mesh mesh = original;
     mesh.ensureTopology();
     mesh.recomputeNormals();
-    float w = std::clamp(width, 0.002f, 0.45f);
+    const float w = width;
     int segs = std::clamp(segments, 1, 6);
 
     if (mesh.selectedEdges.empty()) return {false, 0, "Select edges first"};
@@ -1002,14 +1015,8 @@ OpResult bevelEdges(Mesh& original, float width, int segments, float profile) {
     }
 
     mesh.compact();
-    for (const auto& t : mesh.triangulate()) {
-        Vec3 a = mesh.vertices[t.v0].pos;
-        Vec3 ab = mesh.vertices[t.v1].pos - a, ac = mesh.vertices[t.v2].pos - a;
-        if (ab.cross(ac).lengthSq() <= std::max(1e-20f, ab.lengthSq()*ac.lengthSq()*1e-14f))
-            return {false, 0, "Bevel would collapse a face. Reduce width or segments."};
-    }
-    if (original.diagnose().watertight && !mesh.diagnose().watertight)
-        return {false, 0, "Bevel would break the surface"};
+    if (!safeBevel(original, mesh))
+        return {false, 0, "Bevel would collapse or break the surface. Adjust width or segments."};
     original = std::move(mesh);
     return {true, static_cast<uint32_t>(bevelEdgeList.size()), "Beveled edges"};
 }
@@ -1024,6 +1031,7 @@ OpResult bevelFaces(Mesh& mesh, float width, int segments, float profile) {
     }
     if (counts.empty()) return {false, 0, "Select faces first"};
 
+    auto previousEdges = std::move(mesh.selectedEdges);
     mesh.selectedEdges.clear();
     for (const auto& [ek, cnt] : counts) {
         if (cnt == 1) mesh.selectedEdges.insert(ek);
@@ -1034,13 +1042,17 @@ OpResult bevelFaces(Mesh& mesh, float width, int segments, float profile) {
             mesh.selectedEdges.insert(ek);
         }
     }
-    return bevelEdges(mesh, width, segments, profile);
+    auto result = bevelEdges(mesh, width, segments, profile);
+    if (!result.ok) mesh.selectedEdges = std::move(previousEdges);
+    return result;
 }
 
-OpResult bevelVertices(Mesh& mesh, float width) {
+OpResult bevelVertices(Mesh& original, float width) {
+    if (!(width > 0 && width <= 0.45f)) return {false, 0, "Invalid bevel width"};
+    Mesh mesh = original;
     mesh.ensureTopology();
     mesh.recomputeNormals();
-    float w = std::clamp(width, 0.005f, 0.45f);
+    const float w = width;
 
     std::unordered_set<uint32_t> selVerts;
     for (uint32_t i = 0; i < static_cast<uint32_t>(mesh.vertices.size()); ++i) {
@@ -1111,6 +1123,9 @@ OpResult bevelVertices(Mesh& mesh, float width) {
         if (v < mesh.vertices.size()) mesh.vertices[v].selected = false;
     }
     mesh.compact();
+    if (!safeBevel(original, mesh))
+        return {false, 0, "Vertex bevel would collapse or break the surface. Adjust width."};
+    original = std::move(mesh);
     return {true, static_cast<uint32_t>(selVerts.size()), "Beveled vertices"};
 }
 

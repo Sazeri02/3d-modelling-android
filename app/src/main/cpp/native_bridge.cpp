@@ -1365,7 +1365,8 @@ Java_com_sazeri_thumbmesh_core_NativeEngine_nativeUpdateModifierParams(
             m->arrayOffset.y = floatC;
             break;
         case ModifierType::Bevel:
-            m->bevelWidth = std::clamp(floatA, 0.005f, 0.4f);
+            if (floatA < 0.00001f || floatA > 0.4f) return JNI_FALSE;
+            m->bevelWidth = floatA;
             m->bevelSegments = std::clamp<int>(intA, 1, 6);
             m->bevelProfile = std::clamp(floatB, 0.05f, 1.0f);
             m->bevelAngleDeg = std::clamp(floatC, 5.0f, 120.0f);

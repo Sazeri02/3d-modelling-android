@@ -250,9 +250,9 @@ fun ModifierInspectorCard(
                 ModifierType.Bevel -> {
                     Text(stringResource(R.string.mod_width, mod.floatA), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(
-                        value = mod.floatA.coerceIn(0.005f, 0.3f),
+                        value = mod.floatA.coerceIn(0.00001f, 0.4f),
                         onValueChange = { onUpdate(mod.intA, 0, it, mod.floatB, mod.floatC, false, false, false) },
-                        valueRange = 0.005f..0.3f
+                        valueRange = 0.00001f..0.4f
                     )
                     Text(stringResource(R.string.mod_segments, mod.intA, mod.floatB), color = StudioColors.TextMuted, fontSize = 11.sp)
                     CommitSlider(

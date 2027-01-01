@@ -298,7 +298,7 @@ class GestureController(
                     (if (snap.enabled) snapScalar(raw, snap.gridStep) else raw).coerceIn(-3f, 3f)
                 }
                 ModalOpKind.Inset -> (value + dx * 0.0025f).coerceIn(0.02f, 0.90f)
-                ModalOpKind.Bevel -> (value + dx * 0.0012f).coerceIn(0.005f, 0.40f)
+                ModalOpKind.Bevel -> (value + dx * minOf(0.0012f, value / 40f)).coerceIn(0.00001f, 0.45f)
                 ModalOpKind.LoopCut -> (value + dx * 0.002f).coerceIn(0.05f, 0.95f)
                 ModalOpKind.Poke -> (value + dx * 0.004f).coerceIn(-2f, 2f)
             }

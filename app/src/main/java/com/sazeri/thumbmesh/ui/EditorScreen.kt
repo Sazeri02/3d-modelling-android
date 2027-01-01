@@ -50,6 +50,7 @@ import com.sazeri.thumbmesh.core.AxisLock
 import com.sazeri.thumbmesh.core.CameraBasis
 import com.sazeri.thumbmesh.core.GestureController
 import com.sazeri.thumbmesh.core.ModalOpKind
+import com.sazeri.thumbmesh.core.modelReadout
 import com.sazeri.thumbmesh.core.ModalOpState
 import com.sazeri.thumbmesh.core.ModifierDto
 import com.sazeri.thumbmesh.core.ModifierType
@@ -641,7 +642,9 @@ fun EditorScreen(
                 val pillValue = when {
                     curModal != null -> {
                         val unit = if (curModal.kind.unit.isNotEmpty()) " ${curModal.kind.unit}" else ""
-                        "${"%.2f".format(curModal.primary)}$unit"
+                        remember(curModal.primary, unit, androidx.compose.ui.platform.LocalConfiguration.current.locales) {
+                            curModal.primary.modelReadout() + unit
+                        }
                     }
                     else -> liveValueText ?: when (activeTool) {
                         ToolMode.Move -> "0 m"

@@ -6,6 +6,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InteractionRegressionTest {
+    @Test fun smallBevelReadoutAndScrubbingPreserveWidth() {
+        val start = ModalOpState(ModalOpKind.Bevel, 0.0003f, 0.5f, 2, false)
+        assertEquals(start.primary, GestureController.modalValue(start, 0f, SnapSettings()), 0f)
+        assertTrue(GestureController.modalValue(start, 1f, SnapSettings()) in 0.0003f..0.00031f)
+        for (locale in listOf("en-US", "de-DE", "ar-EG")) {
+            for (value in listOf(0.00001f, start.primary, -0.0001f, 0.00876f, 0.02001f, 0.12345678f, 1000f)) {
+                val label = value.modelReadout(java.util.Locale.forLanguageTag(locale)) + " m"
+                assertEquals(value, label.numberFromReadout().modelValue(Quantity.Length))
+            }
+        }
+    }
+
     @Test fun cumulativePanNeverUndoes() {
         val g = GestureController()
         g.onDown(80f,100f,1000,1)

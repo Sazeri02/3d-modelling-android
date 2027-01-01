@@ -209,7 +209,7 @@ fun NumericPill(
             value.isFinite() && when (modalOp?.kind) {
                 ModalOpKind.Inset -> value in 0.02f..0.9f
                 ModalOpKind.LoopCut -> value in 0.05f..0.95f
-                ModalOpKind.Bevel -> value > 0f
+                ModalOpKind.Bevel -> value in 0.00001f..0.45f
                 else -> !valueText.endsWith("×") || value >= 0.05f
             }
         }

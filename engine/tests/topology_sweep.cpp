@@ -103,7 +103,43 @@ struct Group {
     }
 };
 
+static void testSmallBevels() {
+    for (float width : {0.0001f, 0.0003f, 0.001f}) {
+        for (int kind : {0, 1, 2}) {
+            auto m = makeCube(.020f);
+            m.vertices[0].selected = true;
+            m.faces[0].selected = true;
+            auto e = m.edges()[0];
+            m.setEdgeSelected(e.v0, e.v1, true);
+            auto result = kind == 0 ? ops::bevelEdges(m, width) :
+                          kind == 1 ? ops::bevelFaces(m, width) : ops::bevelVertices(m, width);
+            if (!result.ok || !m.diagnose().watertight) throw runtime_error("Small bevel failed");
+            bool measured = false;
+            for (const auto& v : m.vertices) {
+                for (float coordinate : {v.pos.x, v.pos.y, v.pos.z}) {
+                    float inset = 0.010f - abs(coordinate);
+                    if (abs(inset) < 1e-7f) continue;
+                    if (abs(inset-width) > 1e-7f) throw runtime_error("Bevel changed the requested width");
+                    measured = true;
+                }
+            }
+            if (!measured) throw runtime_error("No beveled corner");
+        }
+    }
+    for (float bad : {0.f, -1.f, 0.46f, std::numeric_limits<float>::quiet_NaN(), 1e-15f}) {
+        auto m = makeCube(.020f);
+        m.vertices[0].selected = true;
+        m.faces[0].selected = true;
+        auto before = m.selectedEdges;
+        if (ops::bevelFaces(m,bad).ok || ops::bevelVertices(m,bad).ok ||
+            m.selectedEdges != before || m.vertices.size() != 8 || m.faces.size() != 6)
+            throw runtime_error("Invalid bevel mutated input");
+    }
+    cout << "Submillimetre edge, face and vertex bevels and refused widths passed" << endl;
+}
+
 int main() {
+    testSmallBevels();
     cout << unitbuf;
     for (int i = 0; i <= 10; ++i) {
         auto m = makePrimitive(PrimitiveType(i));

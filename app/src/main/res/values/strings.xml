@@ -124,7 +124,7 @@
     <string name="mod_count">Count · %1$d</string>
     <string name="mod_offset">Offset X · %1$.2f m · Y · %2$.2f m</string>
     <string name="twist_y">Twist Y · %1$.0f°</string>
-    <string name="mod_width">Width · %1$.3f m</string>
+    <string name="mod_width">Width · %1$.5f m</string>
     <string name="mod_segments">Segments · %1$d · Profile · %2$.2f</string>
     <string name="mod_level">Catmull-Clark level · %1$d</string>
     <string name="union_op">Union</string>
